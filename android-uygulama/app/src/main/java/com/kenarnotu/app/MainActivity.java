@@ -285,6 +285,7 @@ public class MainActivity extends Activity {
             String path = u.getPath();
             if (path == null || path.length() == 0 || path.equals("/")) path = "/index.html";
             if (path.contains("..")) return notFound();
+            if (path.startsWith("/__kn/")) return serveBytes(path);
             try {
                 InputStream in = getAssets().open("www" + path);
                 Map<String, String> headers = new HashMap<String, String>();
@@ -306,6 +307,19 @@ public class MainActivity extends Activity {
             openExternal(u);
             return true;
         }
+    }
+
+    /* Büyük dosyalar sayfaya base64 parçalar yerine olağan indirme (fetch) olarak verilir: sayfa bu sırada donmaz.
+       /__kn/fetch/<id> → docFetch ya da call() sonucu · /__kn/incoming → "Birlikte aç" ile gelen dosya */
+    WebResourceResponse serveBytes(String path) {
+        byte[] b = null;
+        if (path.startsWith("/__kn/fetch/")) { synchronized (fetches) { b = fetches.get(path.substring(12)); } }
+        else if (path.equals("/__kn/incoming")) { synchronized (lock) { b = inBytes; } }
+        if (b == null) return notFound();
+        Map<String, String> headers = new HashMap<String, String>();
+        headers.put("Cache-Control", "no-store");
+        headers.put("Content-Length", String.valueOf(b.length));
+        return new WebResourceResponse("application/octet-stream", null, 200, "OK", headers, new ByteArrayInputStream(b));
     }
 
     static boolean isAuthHost(String h) {
@@ -393,9 +407,40 @@ public class MainActivity extends Activity {
         if (local != null && (level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_BACKGROUND)) local.release();
     }
 
+    /* Dosya sağlayıcısına (OneDrive, Google Drive) giden sorgular ağ yüzünden saniyelerce sürebilir. Eskiden bunlar
+       sayfanın iş parçacığını bekletiyordu (ekran donuyordu). call(): iş arkada yapılır, sonuç __nativeCall ile döner. */
+    final java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool();
+
     class Bridge {
         @JavascriptInterface
         public String version() { return BuildInfo.VERSION; }
+
+        @JavascriptInterface
+        public void call(final String id, final String op, final String args) {
+            pool.execute(() -> {
+                String res;
+                try {
+                    JSONArray a = new JSONArray(args);
+                    switch (op) {
+                        case "docInfo": res = docInfo(a.getString(0)); break;
+                        case "treeList": res = treeList(a.getString(0), a.getString(1)); break;
+                        case "treeStat": res = treeStat(a.getString(0), a.getString(1)); break;
+                        case "treeRead": res = treeRead(a.getString(0), a.getString(1), a.getString(2)); break;
+                        case "treeWrite": res = treeWrite(a.getString(0), a.getString(1), a.getString(2), a.getString(3), a.getString(4), a.getString(5)); break;
+                        default: res = "{\"ok\":false,\"error\":\"op\"}";
+                    }
+                } catch (Throwable e) { res = "{\"ok\":false,\"error\":" + JSONObject.quote(errText(e instanceof Exception ? (Exception) e : new Exception(e.toString()))) + "}"; }
+                JSONObject r = new JSONObject();
+                try {
+                    r.put("id", id);
+                    if (res.length() > 200000) { // büyük sonuç (dosya içeriği): fetch ile alınır
+                        synchronized (fetches) { fetches.put(id, res.getBytes("UTF-8")); }
+                        r.put("big", true);
+                    } else r.put("res", res);
+                } catch (Exception ignored) { }
+                js("__nativeCall", r.toString());
+            });
+        }
 
         @JavascriptInterface
         public void begin(String name, String mime) {

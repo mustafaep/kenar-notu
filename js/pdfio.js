@@ -32,53 +32,125 @@ async function renderThumb(meta, ann, pdf, width) {
 }
 
 /* ---------- dışa aktarma ---------- */
+const IN_WORKER = typeof importScripts === 'function' && typeof WorkerGlobalScope !== 'undefined';
+const srcDocs = new WeakMap();   // arka planda: kaynak PDF her kayıtta yeniden çözümlenmesin
 function invert(m) { const det = m[0] * m[3] - m[1] * m[2]; return [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det, (m[2] * m[5] - m[3] * m[4]) / det, (m[1] * m[4] - m[0] * m[5]) / det]; }
-function svgPathFor(s, T) {
-  const p = s.p, n = p.length / 3, K = .5523; const out = []; const f = v => (Math.round(v * 100) / 100).toString();
-  const pt = (x, y) => { const q = T(x, y); return f(q[0]) + ' ' + f(-q[1]); };
-  for (let i = 0; i < n; i++) {
-    const x = p[3 * i], y = p[3 * i + 1], r = Math.max(.12, p[3 * i + 2] / 2), k = K * r;
-    out.push('M' + pt(x + r, y), 'C' + pt(x + r, y + k) + ' ' + pt(x + k, y + r) + ' ' + pt(x, y + r), 'C' + pt(x - k, y + r) + ' ' + pt(x - r, y + k) + ' ' + pt(x - r, y), 'C' + pt(x - r, y - k) + ' ' + pt(x - k, y - r) + ' ' + pt(x, y - r), 'C' + pt(x + k, y - r) + ' ' + pt(x + r, y - k) + ' ' + pt(x + r, y) + 'Z');
-  }
-  for (let i = 0; i < n - 1; i++) {
-    const x0 = p[3 * i], y0 = p[3 * i + 1], r0 = Math.max(.12, p[3 * i + 2] / 2), x1 = p[3 * i + 3], y1 = p[3 * i + 4], r1 = Math.max(.12, p[3 * i + 5] / 2);
-    const dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy); if (L < 1e-4) continue; const nx = -dy / L, ny = dx / L;
-    out.push('M' + pt(x0 + nx * r0, y0 + ny * r0) + 'L' + pt(x0 - nx * r0, y0 - ny * r0) + 'L' + pt(x1 - nx * r1, y1 - ny * r1) + 'L' + pt(x1 + nx * r1, y1 + ny * r1) + 'Z');
-  }
-  return out.join('');
+/* ---------- doğrudan PDF içeriği (3.5) ----------
+   Çizimler sayfa koordinatında (y aşağı) yazılır, başa konan "cm" matrisi PDF sayfasına (döndürülmüş sayfalar dahil) çevirir.
+   Ağır parçalar (kâğıt resmi, metin kutusu, bir sayfanın mürekkebi) sıkıştırılmış hâlde önbellekte tutulur; bir sonraki
+   kayıtta yalnız değişen sayfa yeniden hesaplanır ve aynı kâğıt dosyaya bir kez girer. */
+const pn = v => { const q = Math.round(v * 100) / 100; return q === 0 ? '0' : String(q); };
+async function deflateBytes(u8) {
+  if (typeof CompressionStream === 'undefined') return null;
+  const cs = new CompressionStream('deflate'); const w = cs.writable.getWriter(); w.write(u8); w.close();
+  return new Uint8Array(await new Response(cs.readable).arrayBuffer());
 }
-function bgToPdf(page, meta, rgb) {
-  const H = meta.h, bg = meta.bg || 'plain';
-  if (bg === 'lined') { for (let y = 96; y < H - 24; y += 28) page.drawLine({ start: { x: 0, y: H - y }, end: { x: meta.w, y: H - y }, thickness: .7, color: rgb(.776, .824, .89) }); page.drawLine({ start: { x: 64, y: 0 }, end: { x: 64, y: H }, thickness: .7, color: rgb(.945, .663, .612) }); }
-  if (bg === 'grid') { for (let x = 20; x < meta.w; x += 20) page.drawLine({ start: { x, y: 0 }, end: { x, y: H }, thickness: .6, color: rgb(.86, .886, .925) }); for (let y = 20; y < H; y += 20) page.drawLine({ start: { x: 0, y: H - y }, end: { x: meta.w, y: H - y }, thickness: .6, color: rgb(.86, .886, .925) }); }
-  if (bg === 'dots') { for (let x = 20; x < meta.w; x += 20) for (let y = 20; y < H; y += 20) page.drawCircle({ x, y: H - y, size: .9, color: rgb(.725, .765, .82) }); }
+class PCache extends Map { constructor(max) { super(); this.max = max; } keep(k, v) { this.delete(k); this.set(k, v); while (this.size > this.max) this.delete(this.keys().next().value); return v; } hit(k) { const v = this.get(k); if (v !== undefined) { this.delete(k); this.set(k, v); } return v; } }
+const rasterCache = new PCache(600), inkOpsCache = new PCache(400);
+/* {data, w, h, alpha?, jpeg?} → XObject; aynı belge içinde bir kez gömülür */
+function embedRaster(out, r, key) {
+  const m = out._kn || (out._kn = new Map()); let ref = m.get(key); if (ref) return ref;
+  const { PDFName, PDFRawStream } = PDFLib, ctx = out.context;
+  const mk = (data, d) => ctx.register(PDFRawStream.of(ctx.obj({ Type: 'XObject', Subtype: 'Image', BitsPerComponent: 8, Length: data.length, ...d }), data));
+  const base = { Width: r.w, Height: r.h, ColorSpace: 'DeviceRGB', Filter: r.jpeg ? 'DCTDecode' : 'FlateDecode' };
+  if (r.pred) base.DecodeParms = { Predictor: 15, Colors: 3, BitsPerComponent: 8, Columns: r.w };
+  if (r.alpha) base.SMask = mk(r.alpha, { Width: r.w, Height: r.h, ColorSpace: 'DeviceGray', Filter: 'FlateDecode' });
+  ref = mk(r.data, base); m.set(key, ref); return ref;
 }
-/* Kapak ve şablon sayfaları (covers.js) resim olarak gömülür: kapak JPEG, ince çizgili şablonlar PNG */
-async function bgToPdfAny(out, page, meta) {
-  const bg = meta.bg || 'plain';
+const newCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; };
+async function canvasRaster(c, o = {}) {
+  if (o.jpeg) { const bl = await new Promise(r => c.toBlob(r, 'image/jpeg', o.jpeg)); return { data: new Uint8Array(await bl.arrayBuffer()), w: c.width, h: c.height, jpeg: true }; }
+  const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, n = c.width * c.height, rgb = new Uint8Array(n * 3);
+  let al = null, seen = false, up = null;
+  if (!o.opaque) { al = new Uint8Array(n); for (let i = 0; i < n; i++) { const a = al[i] = px[4 * i + 3]; if (a !== 255) seen = true; } }
+  if (o.solid) { const [r, g, b] = hexRgb(o.solid); for (let i = 0, j = 0; i < n; i++) { rgb[j++] = r; rgb[j++] = g; rgb[j++] = b; } }
+  else for (let i = 0, j = 0, k = 0; i < n; i++, k += 4) { rgb[j++] = px[k]; rgb[j++] = px[k + 1]; rgb[j++] = px[k + 2]; }
+  if (o.opaque) { // satır farkı (PNG "Up"): çizgili/kareli kâğıtta satırların çoğu bir üsttekiyle aynı → çok küçülür
+    const W3 = c.width * 3, f = new Uint8Array((W3 + 1) * c.height);
+    for (let y = 0; y < c.height; y++) { const a = y * W3, b = y * (W3 + 1); f[b] = 2; for (let x = 0; x < W3; x++) f[b + 1 + x] = rgb[a + x] - (y ? rgb[a + x - W3] : 0); }
+    up = await deflateBytes(f);
+  }
+  const data = await deflateBytes(rgb); if (!data) return null;
+  if (up && up.length < data.length) return { data: up, w: c.width, h: c.height, pred: true };
+  return { data, w: c.width, h: c.height, alpha: al && seen ? await deflateBytes(al) : null };
+}
+/* sayfaya yazılacak içerik: işleçler + kullandığı resimler ve saydamlıklar */
+class PageOps {
+  constructor() { this.s = []; this.x = new Map(); this.g = new Map(); }
+  gs(o, mul) { const k = 'KG' + Math.round(o * 1000) + (mul ? 'm' : ''); this.g.set(k, { o, mul }); return k; }
+  /* resmin adı içeriğinden türer: kaynak PDF'te bizden kalan eski adlarla çakışmaz */
+  img(key, r, x, y, w, h) { let n = this.x.get(key); if (!n) { n = { name: 'KN' + hashStr(key), r }; this.x.set(key, n); } this.s.push(`q ${pn(w)} 0 0 ${pn(-h)} ${pn(x)} ${pn(y + h)} cm /${n.name} Do Q`); }
+  ink(st) {
+    const mul = st.t === 'hl', o = clamp(st.o * (st.t === 'pencil' ? .85 : 1), 0, 1), [r, g, b] = hexRgb(st.c).map(v => Math.round(v / 255 * 1000) / 1000), n = st.p.length / 3, out = this.s, p = st.p;
+    if (!n) return;
+    const plain = o >= .999 && !mul; if (!plain) out.push('q /' + this.gs(o, mul) + ' gs');
+    if (isLineStroke(st)) {
+      const w = strokeW(st), d = dashOf(st.d, w), L = 3 * (n - 1), shut = n > 3 && Math.hypot(p[L] - p[0], p[L + 1] - p[1]) < .05;
+      let a = `${r} ${g} ${b} RG ${pn(w)} w 1 J 1 j [${d.map(pn).join(' ')}] 0 d ${pn(p[0])} ${pn(p[1])} m`;
+      for (let i = 1; i < n; i++) a += ' ' + pn(p[3 * i]) + ' ' + pn(p[3 * i + 1]) + ' l';
+      out.push(a + (shut ? ' s' : n === 1 ? ' ' + pn(p[0] + .01) + ' ' + pn(p[1]) + ' l S' : ' S'));
+    } else {
+      const K = .5523, a = [`${r} ${g} ${b} rg`];
+      strokeGeom(p, n, {
+        M: (x, y) => a.push(pn(x) + ' ' + pn(y) + ' m'), L: (x, y) => a.push(pn(x) + ' ' + pn(y) + ' l'), Z: () => a.push('h'),
+        C: (x, y, q) => { const k = q * K, c = (...v) => a.push(v.map(pn).join(' ') + ' c'); a.push(pn(x + q) + ' ' + pn(y) + ' m'); c(x + q, y - k, x + k, y - q, x, y - q); c(x - k, y - q, x - q, y - k, x - q, y); c(x - q, y + k, x - k, y + q, x, y + q); c(x + k, y + q, x + q, y + k, x + q, y); a.push('h'); }
+      });
+      a.push('f'); out.push(a.join('\n'));
+    }
+    if (!plain) out.push('Q');
+  }
+  async pack() { const u = new TextEncoder().encode(this.s.join('\n')); return { z: await deflateBytes(u), u: typeof CompressionStream === 'undefined' ? u : null, x: this.x, g: this.g }; }
+}
+function applyPack(out, page, k, inv) {
+  const { PDFName, PDFRawStream } = PDFLib, ctx = out.context, node = page.node;
+  const wrap = (bytes, d) => ctx.register(PDFRawStream.of(ctx.obj({ Length: bytes.length, ...d }), bytes));
+  node.normalize();
+  for (const [key, v] of k.x) node.setXObject(PDFName.of(v.name), embedRaster(out, v.r, key));
+  for (const [name, v] of k.g) { const id = 'gs' + name, m = out._kn || (out._kn = new Map()); let ref = m.get(id); if (!ref) { ref = ctx.register(ctx.obj({ Type: 'ExtGState', ca: v.o, CA: v.o, ...(v.mul ? { BM: 'Multiply' } : {}) })); m.set(id, ref); } node.setExtGState(PDFName.of(name), ref); }
+  const te = new TextEncoder();
+  node.addContentStream(wrap(te.encode(`q ${inv.map(v => +v.toFixed(6)).join(' ')} cm`), {}));
+  node.addContentStream(wrap(k.z || k.u, k.z ? { Filter: 'FlateDecode' } : {}));
+  node.addContentStream(wrap(te.encode('Q'), {}));
+}
+/* Boş sayfa kâğıdı: sade kâğıtlar çizgi olarak, kapak/şablon/gelişmiş kâğıtlar resim olarak (aynı kâğıt dosyada bir kez) */
+async function bgOps(meta) {
+  const O = new PageOps(), bg = meta.bg || 'plain', H = meta.h, W = meta.w, a = O.s;
   const paperNew = window.PAPERS && PAPERS[bg] && (meta.paper || !['plain', 'lined', 'grid', 'dots'].includes(bg));
-  if (bg !== 'cover' && !(window.TPLS && TPLS[bg]) && !paperNew) return bgToPdf(page, meta, PDFLib.rgb);
-  const cover = bg === 'cover', sc = cover ? 2.6 : 3;
-  const c = document.createElement('canvas'); c.width = Math.ceil(meta.w * sc); c.height = Math.ceil(meta.h * sc);
-  drawBg(c.getContext('2d'), meta, sc);
-  const blob = await new Promise(r => c.toBlob(r, cover ? 'image/jpeg' : 'image/png', .9));
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  const img = cover ? await out.embedJpg(bytes) : await out.embedPng(bytes);
-  page.drawImage(img, { x: 0, y: 0, width: meta.w, height: meta.h });
+  if (bg === 'cover' || (window.TPLS && TPLS[bg]) || paperNew) {
+    const cover = bg === 'cover', sc = cover ? 2.6 : 3, key = 'bg' + JSON.stringify([bg, W, H, meta.paper || 0, meta.cover || 0]);
+    let r = rasterCache.hit(key);
+    if (!r) { const c = newCanvas(W * sc, H * sc); drawBg(c.getContext('2d', { willReadFrequently: !cover }), meta, sc); r = rasterCache.keep(key, await canvasRaster(c, cover ? { jpeg: .9 } : { opaque: true }) || await canvasRaster(c, { jpeg: .92 })); }
+    O.img(key, r, 0, 0, W, H);
+  } else if (bg === 'lined') { a.push('.776 .824 .89 RG .7 w'); for (let y = 96; y < H - 24; y += 28) a.push(`0 ${y} m ${pn(W)} ${y} l`); a.push('S .945 .663 .612 RG 64 0 m 64 ' + pn(H) + ' l S'); }
+  else if (bg === 'grid') { a.push('.86 .886 .925 RG .6 w'); for (let x = 20; x < W; x += 20) a.push(`${x} 0 m ${x} ${pn(H)} l`); for (let y = 20; y < H; y += 20) a.push(`0 ${y} m ${pn(W)} ${y} l`); a.push('S'); }
+  else if (bg === 'dots') { a.push('.725 .765 .82 RG 1.8 w 1 J'); for (let x = 20; x < W; x += 20) for (let y = 20; y < H; y += 20) a.push(`${x} ${y} m ${x + .01} ${y} l`); a.push('S'); }
+  return O.s.length ? O.pack() : null;
 }
-/* Bir dikdörtgeni (sayfa koordinatı) raster olarak çizer; döndürülmüş sayfalar için resmi önceden çevirir */
-async function rasterToPdf(out, page, T, rot, x, y, w, hgt, paint, scale = 4) {
-  let c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(w * scale)); c.height = Math.max(1, Math.ceil(hgt * scale));
-  const ctx = c.getContext('2d'); ctx.scale(scale, scale); await paint(ctx);
-  const r = ((rot % 360) + 360) % 360;
-  if (r) {
-    const c2 = document.createElement('canvas'); const swap = r === 90 || r === 270; c2.width = swap ? c.height : c.width; c2.height = swap ? c.width : c.height;
-    const g = c2.getContext('2d'); g.translate(c2.width / 2, c2.height / 2); g.rotate(-r * Math.PI / 180); g.drawImage(c, -c.width / 2, -c.height / 2); c = c2;
+const dataUrlBytes = src => { const i = src.indexOf(','), bin = atob(src.slice(i + 1)), u = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k); return u; };
+/* bir sayfanın notları (görsel, metin, çizgi) → içerik; sayfa değişmediyse önbellekten */
+async function annOps(A, pid) {
+  if (!A || !(A.s.length || A.t.length || (A.i && A.i.length))) return null;
+  const sig = annSig(A), c0 = inkOpsCache.hit(pid); if (c0 && c0.sig === sig) return c0.k;
+  const O = new PageOps();
+  for (const im of A.i || []) {
+    const key = 'im' + hashStr(im.src || ''); let r = rasterCache.hit(key);
+    if (!r) {
+      const img = await loadImg(im.src); if (!img) continue; const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+      if (/^data:image\/jpe?g/i.test(im.src)) r = { data: dataUrlBytes(im.src), w: iw, h: ih, jpeg: true };
+      else { const k = Math.min(1, 2400 / Math.max(iw, ih)), c = newCanvas(iw * k, ih * k); c.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0, c.width, c.height); r = await canvasRaster(c) || await canvasRaster(c, { jpeg: .9 }); }
+      rasterCache.keep(key, r);
+    }
+    O.img(key, r, im.x, im.y, im.w, im.h);
   }
-  const blob = await new Promise(res => c.toBlob(res, 'image/png'));
-  const img = await out.embedPng(new Uint8Array(await blob.arrayBuffer()));
-  const cs = [T(x, y), T(x + w, y), T(x, y + hgt), T(x + w, y + hgt)]; const xs = cs.map(q => q[0]), ys = cs.map(q => q[1]);
-  page.drawImage(img, { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) });
+  for (const t of A.t) {
+    const w = (t.w || 40) + 2, hh = (t.h || t.size * 1.4) + 2, sc = 4, key = 'tx' + JSON.stringify([t.text, t.size, t.color, t.font, tWeight(t), w, hh]);
+    let r = rasterCache.hit(key);
+    if (!r) { const c = newCanvas(w * sc, hh * sc), x = c.getContext('2d', { willReadFrequently: true }); x.scale(sc, sc); drawTextBox(x, { ...t, x: 0, y: 0 }); r = rasterCache.keep(key, await canvasRaster(c, { solid: /^#[0-9a-f]{6}$/i.test(t.color || '') ? t.color : null })); if (!r) { x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'destination-over'; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); r = rasterCache.keep(key, await canvasRaster(c, { jpeg: .92 })); } }
+    O.img(key, r, t.x, t.y, r.w / sc, r.h / sc);
+  }
+  for (const s of A.s) if (s.t === 'hl') O.ink(s);
+  for (const s of A.s) if (s.t !== 'hl') O.ink(s);
+  return inkOpsCache.keep(pid, { sig, k: await O.pack() }).k;
 }
 /* ---------- qpdf (WASM): şifreli ya da bozuk PDF'leri kaydetmeden önce çöz/onar ---------- */
 let qpdfLoad = null; const cleanCache = new WeakMap(); let lastBuildInfo = {};
@@ -101,18 +173,9 @@ async function qpdfClean(bytes) {
 }
 
 /* Bir sayfanın notlarını (görsel, metin, çizgi, yapışkan not) pdf-lib sayfasına işler */
-async function drawAnnotationsTo(out, page, meta, A, T, rot) {
-  const { rgb, BlendMode } = PDFLib;
+async function drawAnnotationsTo(out, page, meta, A, T, inv) {
   if (!A) return;
-  for (const im of A.i || []) { const img = await loadImg(im.src); if (img) await rasterToPdf(out, page, T, rot, im.x, im.y, im.w, im.h, ctx => ctx.drawImage(img, 0, 0, im.w, im.h), Math.min(4, img.naturalWidth / im.w || 2)); }
-  for (const t of A.t) await rasterToPdf(out, page, T, rot, t.x, t.y, (t.w || 40) + 2, (t.h || t.size * 1.4) + 2, ctx => drawTextBox(ctx, { ...t, x: 0, y: 0 }));
-  const order = [...A.s.filter(s => s.t === 'hl'), ...A.s.filter(s => s.t !== 'hl')];
-  for (const s of order) {
-    const [r, g, b] = hexRgb(s.c);
-    const opt = { x: 0, y: 0, color: rgb(r / 255, g / 255, b / 255), opacity: s.o * (s.t === 'pencil' ? .85 : 1) };
-    if (s.t === 'hl') opt.blendMode = BlendMode.Multiply;
-    page.drawSvgPath(svgPathFor(s, T), opt);
-  }
+  const k = await annOps(A, meta.id); if (k) applyPack(out, page, k, inv);
   // yapışkan notlar sayfaya resim olarak basılmaz: gerçek PDF notu (açılır kapanır) olarak eklenir
   if (A.n && A.n.length) addStickyAnnots(out, page, A.n, T);
 }
@@ -231,7 +294,7 @@ function knTrusted(info) {
 /* senkronizasyon tabanı: son eşitlemede notların durumu (üç yönlü birleştirme için) */
 const stickySig = n => [n.text || '', Math.round(n.x), Math.round(n.y), Math.round(n.w || 0), n.open !== false ? 1 : 0, n.color || '', n.title || ''].join('\u0001');
 function stickyBase(note) { const b = {}; note.pages.forEach((p, pi) => { const A = note.ann[p.id]; for (const n of (A && A.n) || []) b[n.id] = { sig: stickySig(n), pi }; }); return b; }
-async function buildPdf(note, bytes, onProg) {
+async function buildPdfLocal(note, bytes, onProg) {
   if (typeof PDFLib === 'undefined') throw new Error('PDF kaydetme motoru yüklenemedi.');
   await loadFonts();
   const needSrc = bytes && note.pages.some(p => p.k === 'pdf');
@@ -254,7 +317,8 @@ async function buildPdfWith(note, bytes, onProg, lastTry) {
   try { const d = new Date(note.created || 0); out.setCreationDate(d); out.setModificationDate(d); } catch (e) { }
   let src = null, pdfjsDoc = null;
   if (bytes) {
-    src = await PDFDocument.load(bytes, { ignoreEncryption: true, throwOnInvalidObject: false, updateMetadata: false });
+    src = srcDocs.get(bytes);
+    if (!src) { src = await PDFDocument.load(bytes, { ignoreEncryption: true, throwOnInvalidObject: false, updateMetadata: false, parseSpeed: IN_WORKER ? Infinity : undefined }); if (IN_WORKER) srcDocs.set(bytes, src); }
     if (src.isEncrypted) throw Object.assign(new Error('Şifreli PDF'), { code: 'encrypted' });
   }
   const srcCount = src ? src.getPageCount() : 0;
@@ -269,14 +333,15 @@ async function buildPdfWith(note, bytes, onProg, lastTry) {
     try {
       let page;
       if (myCi >= 0) { const cp = copied ? copied[myCi] : (await out.copyPages(src, [meta.i - 1]))[0]; page = out.addPage(cp); stripStickyAnnots(out, page); }
-      else { page = out.addPage([meta.w, meta.h]); await bgToPdfAny(out, page, meta); }
+      else { page = out.addPage([meta.w, meta.h]); const bk = await bgOps(meta); if (bk) applyPack(out, page, bk, [1, 0, 0, -1, 0, meta.h]); }
       const M = meta.k === 'pdf' && meta.m ? meta.m : [1, 0, 0, -1, 0, meta.h]; const inv = invert(M);
       const T = (x, y) => [inv[0] * x + inv[2] * y + inv[4], inv[1] * x + inv[3] * y + inv[5]];
-      await drawAnnotationsTo(out, page, meta, A, T, meta.k === 'pdf' ? (meta.rot || 0) : 0);
+      await drawAnnotationsTo(out, page, meta, A, T, inv);
     } catch (e) {
       if (!lastTry || meta.k !== 'pdf') throw e;
       // son çare: yalnızca bu sayfayı görüntü olarak ekle (notlar vektör kalır)
       while (out.getPageCount() > before) out.removePage(out.getPageCount() - 1);
+      if (IN_WORKER) throw Object.assign(new Error('main'), { code: 'main' });   // bu yol PDF.js ister: ana iş parçacığında yapılır
       if (!pdfjsDoc) pdfjsDoc = await loadPdf(bytes);
       const pg = await pdfjsDoc.getPage(meta.i); const vp = pg.getViewport({ scale: 2 });
       const c = document.createElement('canvas'); c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
@@ -286,10 +351,11 @@ async function buildPdfWith(note, bytes, onProg, lastTry) {
       const img = await out.embedJpg(new Uint8Array(await blob.arrayBuffer()));
       const page = out.addPage([meta.w, meta.h]); page.drawImage(img, { x: 0, y: 0, width: meta.w, height: meta.h });
       const T = (x, y) => [x, meta.h - y];
-      await drawAnnotationsTo(out, page, meta, A, T, 0);
+      await drawAnnotationsTo(out, page, meta, A, T, [1, 0, 0, -1, 0, meta.h]);
       lastBuildInfo.rasterPages++;
     }
     if (onProg) onProg((pi + 1) / note.pages.length);
+    if (!IN_WORKER) await new Promise(r => setTimeout(r));   // yedek yol ana iş parçacığında: sayfalar arasında dokunma ve çizim çalışsın
   }
   if (pdfjsDoc) { try { pdfjsDoc.destroy(); } catch (e) { } }
   // senkronizasyon için: not sayısı ve notlar dışındaki içeriğin parmak izi
@@ -306,7 +372,7 @@ async function buildPdfWith(note, bytes, onProg, lastTry) {
     info.set(PDFName.of('ModDate'), PDFString.of(ds)); info.set(PDFName.of('KNMod'), PDFString.of(ds));
     lastBuildInfo.body = body;
   } catch (e) { }
-  return out.save();
+  return out.save({ objectsPerTick: IN_WORKER ? Infinity : 40 });
 }
 async function saveBlob(name, blob) {
   if (window.claude && typeof window.claude.use === 'function') {
@@ -360,4 +426,57 @@ async function exportNote(note, bytes, share) {
     if (share && await shareBlob(name, blob)) return;
     await saveBlob(name, blob);
   } catch (e) { pr.done(); toast((e && e.message) || 'PDF oluşturulamadı.', 4200); }
+}
+
+/* =========================================================
+   Arka planda PDF hazırlama (3.5): asıl iş js/pdfworker.js içinde, ayrı iş parçacığında yapılır.
+   Kaydetme sürerken yazmaya, kaydırmaya devam edilir. Worker çalışmazsa eski yol (bu pencerede, sayfa sayfa) kullanılır.
+   ========================================================= */
+const PW = { w: null, dead: false, seq: 0, jobs: new Map(), keys: new WeakMap(), sent: new Set(), idle: 0, last: null };
+function pdfWorker() {
+  if (IN_WORKER || PW.dead || typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return null;
+  if (PW.w) return PW.w;
+  try {
+    const w = PW.w = new Worker('js/pdfworker.js');
+    w.onmessage = e => { const m = e.data, j = PW.jobs.get(m.id); if (!j) return; if (m.prog != null) { if (j.onProg) j.onProg(m.prog); return; } PW.jobs.delete(m.id); clearTimeout(j.to); m.err ? j.rej(Object.assign(new Error(m.err), { code: m.code })) : j.res(m); };
+    w.onerror = e => { e.preventDefault && e.preventDefault(); pdfWorkerFail(new Error(e.message || 'worker')); };
+  } catch (e) { PW.dead = true; PW.w = null; }
+  return PW.w;
+}
+function pdfWorkerFail(err) {
+  if (PW.w) { try { PW.w.terminate(); } catch (e) { } } PW.w = null; PW.sent.clear(); PW.fails = (PW.fails || 0) + 1; if (PW.fails > 2) PW.dead = true;
+  const js = [...PW.jobs.values()]; PW.jobs.clear(); for (const j of js) { clearTimeout(j.to); j.rej(Object.assign(err, { code: 'worker' })); }
+}
+function pdfWorkerCall(msg, onProg, transfer) {
+  const w = pdfWorker(); if (!w) return Promise.reject(Object.assign(new Error('no worker'), { code: 'worker' }));
+  clearTimeout(PW.idle);
+  return new Promise((res, rej) => {
+    const id = ++PW.seq; PW.jobs.set(id, { res, rej, onProg, to: setTimeout(() => pdfWorkerFail(new Error('zaman aşımı')), 6 * 60000) });
+    try { w.postMessage({ ...msg, id }, transfer || []); } catch (e) { PW.jobs.delete(id); rej(Object.assign(e, { code: 'worker' })); }
+  }).finally(() => { clearTimeout(PW.idle); PW.idle = setTimeout(() => { if (!PW.jobs.size && PW.w && !(typeof ed !== 'undefined' && ed.note)) { PW.w.terminate(); PW.w = null; PW.sent.clear(); } }, 120000); });
+}
+async function buildPdf(note, bytes, onProg) {
+  if (typeof PDFLib === 'undefined') throw new Error('PDF kaydetme motoru yüklenemedi.');
+  const t0 = now(), needSrc = bytes && note.pages.some(p => p.k === 'pdf');
+  if (pdfWorker()) {
+    try {
+      let key = null, send = null;
+      if (needSrc) { key = PW.keys.get(bytes); if (!key) { key = uid(); PW.keys.set(bytes, key); } if (!PW.sent.has(key)) send = bytes; }
+      const ids = new Set(note.pages.map(p => p.id)), an = {}; for (const k in note.ann) if (ids.has(k)) an[k] = note.ann[k];
+      const slim = { id: note.id, name: note.name, created: note.created, pages: note.pages, ann: an, srcPages: note.srcPages, srcBody: note.srcBody, srcHash: note.srcHash, _rev: note._rev };
+      const p = pdfWorkerCall({ op: 'build', note: slim, key, bytes: send }, onProg); if (key) { PW.sent.clear(); PW.sent.add(key); }
+      const r = await p; if (r.srcHash && !note.srcHash) note.srcHash = r.srcHash;
+      lastBuildInfo = r.info; PW.last = { ms: Math.round(now() - t0), kb: Math.round(r.out.byteLength / 1024), bg: true };
+      return new Uint8Array(r.out);
+    } catch (e) { if (e.code !== 'worker' && e.code !== 'main') throw e; }
+  }
+  const o = await buildPdfLocal(note, bytes, onProg); PW.last = { ms: Math.round(now() - t0), kb: Math.round(o.length / 1024), bg: false }; return o;
+}
+/* PDF'teki Kenar Notu notlarını okumak da pdf-lib ile çözümleme ister: arka planda */
+{
+  const here = readKnNotes;
+  if (!IN_WORKER) readKnNotes = async function (bytes, pages) {
+    if (pdfWorker()) { try { return (await pdfWorkerCall({ op: 'notes', bytes: bytes instanceof Uint8Array ? bytes.slice().buffer : bytes.slice(0), pages })).res; } catch (e) { } }
+    return here(bytes, pages);
+  };
 }

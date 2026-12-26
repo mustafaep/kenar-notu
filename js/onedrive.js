@@ -133,7 +133,7 @@ function odError(e, prefix) {
 
 /* Notu OneDrive'a yaz. Dönen: 'ok' | 'conflict' | 'error' | 'skip'
    Aynı not için aynı anda tek yazma; yazma sürerken yapılan değişiklikler kaybolmaz. */
-const syncRuns = new WeakMap(), noteVer = new WeakMap(), syncingIds = new Set(), syncById = new Map();
+const syncRuns = new WeakMap(), noteVer = new WeakMap(), syncingIds = new Set(), syncById = new Map(), syncObj = new Map();
 function bumpNoteVer(note) { if (note) noteVer.set(note, (noteVer.get(note) || 0) + 1); }
 async function syncNote(note, bytes, opt = {}) {
   if (!note || !note.od) return 'skip';
@@ -143,8 +143,9 @@ async function syncNote(note, bytes, opt = {}) {
   }
   if (!note.od) return 'skip';
   const ver = noteVer.get(note) || 0;
+  if (typeof ed !== 'undefined' && ed.note === note) ed.dirtyAt = 0;
   const p = note.od.kind === 'saf' ? syncSaf(note, bytes, opt) : syncGraph(note, bytes, opt);
-  syncRuns.set(note, p); syncingIds.add(note.id); syncById.set(note.id, p);
+  syncRuns.set(note, p); syncingIds.add(note.id); syncById.set(note.id, p); syncObj.set(note.id, note);
   try {
     const r = await p;
     if (r === 'ok' && (noteVer.get(note) || 0) !== ver) {
@@ -152,7 +153,7 @@ async function syncNote(note, bytes, opt = {}) {
       if (S.od.auto && ed.note === note) { clearTimeout(ed.syncT); ed.syncT = setTimeout(autoSync, 5000); }
     }
     return r;
-  } finally { syncRuns.delete(note); syncingIds.delete(note.id); if (syncById.get(note.id) === p) syncById.delete(note.id); }
+  } finally { syncRuns.delete(note); syncingIds.delete(note.id); if (syncById.get(note.id) === p) { syncById.delete(note.id); syncObj.delete(note.id); } }
 }
 async function syncGraph(note, bytes, opt = {}) {
   if (!OD.signedIn()) { setSyncState(note, 'signin'); return 'skip'; }

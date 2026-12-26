@@ -5,6 +5,29 @@
    sistem çubuğu rengi ve "Birlikte aç" ile gelen PDF'ler.
    ========================================================= */
 const Native = window.KenarNative || null;
+/* Drive/OneDrive sorguları arka planda (3.5). Eskiden Native.docInfo(...) gibi çağrılar cevap gelene kadar sayfayı
+   donduruyordu. nativeAsync('docInfo', uri) sonucu nesne olarak döner; süre dolarsa null. */
+const ncWait = new Map(); let ncSeq = 0;
+window.__nativeCall = j => { let r; try { r = JSON.parse(j); } catch (e) { return; } const f = ncWait.get(r.id); if (f) { ncWait.delete(r.id); f(r); } };
+async function nativeAsync(op, ...args) {
+  if (!Native) return null;
+  if (!Native.call) { try { return JSON.parse(Native[op](...args) || 'null'); } catch (e) { return null; } }
+  const id = 'c' + (EMBED ? 's' : 'm') + (++ncSeq) + Math.random().toString(36).slice(2, 7);
+  const r = await new Promise(res => {
+    const to = setTimeout(() => { ncWait.delete(id); res(null); }, op === 'docInfo' ? 25000 : 90000);
+    ncWait.set(id, v => { clearTimeout(to); res(v); });
+    try { Native.call(id, op, JSON.stringify(args)); } catch (e) { clearTimeout(to); ncWait.delete(id); res(null); }
+  });
+  if (!r) return null;
+  try {
+    let t = r.res; if (r.big) { t = await (await fetch('/__kn/fetch/' + id, { cache: 'no-store' })).text(); Native.docFetchDone(id); }
+    return JSON.parse(t || 'null');
+  } catch (e) { return null; }
+}
+window.nativeAsync = nativeAsync;
+/* base64 parçaları çöz (yedek yol): her parçadan sonra ekrana nefes aldır */
+async function b64Parts(n, get) { const parts = []; for (let i = 0; i < n; i++) { const bin = atob(get(i)), u = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k); parts.push(u); await new Promise(r => setTimeout(r)); } return new Blob(parts).arrayBuffer(); }
+async function nativeBytes(path, size) { try { const x = await fetch(path, { cache: 'no-store' }); if (!x.ok) return null; const b = await x.arrayBuffer(); return size == null || b.byteLength === size ? b : null; } catch (e) { return null; } }
 let kenarReadyResolve; const kenarReady = new Promise(r => { kenarReadyResolve = r; });
 
 if (Native) {
@@ -13,7 +36,7 @@ if (Native) {
   window.__kenarNativeDone = (action, ok, msg) => { const w = waiters[action]; delete waiters[action]; if (w) w({ ok, msg }); };
   const b64chunk = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => { const s = String(r.result); res(s.slice(s.indexOf(',') + 1)); }; r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
   async function sendToNativeRaw(blob, name, mime, action) {
-    const CH = 3 * 1024 * 1024;
+    const CH = 384 * 1024;   // küçük parçalar: her biri 1-2 ms sürer, arada yazma ve kaydırma çalışır
     Native.begin(name, mime || blob.type || 'application/octet-stream');
     for (let off = 0; off < blob.size; off += CH) Native.chunk(await b64chunk(blob.slice(off, off + CH)));
     const parts = action.split('\n'); const key = parts[0] === 'write' && parts[5] ? 'write:' + parts[5] : parts[0];
@@ -102,6 +125,7 @@ if (Native) {
   };
   // Uygulama arka plana geçerken kaydet
   window.kenarFlush = () => { try { if (ed.note) { finishText(); saveNote(true); } } catch (e) { } };
+  if (window.__fwdSide) window.__fwdSide('kenarFlush');   // arka plana geçerken yan belge de kaydedilsin
 }
 
 // "Birlikte aç" / "Paylaş" ile gelen PDF
@@ -117,9 +141,8 @@ window.kenarIncoming = async () => {
   const n = Native.incomingChunks(); if (!n) return;
   const name = Native.incomingName() || 'Belge.pdf';
   let meta = {}; try { meta = JSON.parse(Native.incomingMeta() || '{}'); } catch (e) { }
-  const parts = [];
-  for (let i = 0; i < n; i++) { const bin = atob(Native.incomingChunk(i)); const u = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k); parts.push(u); }
-  Native.incomingDone();
+  const buf = (Native.call && await nativeBytes('/__kn/incoming')) || await b64Parts(n, i => Native.incomingChunk(i));
+  Native.incomingDone(); const parts = [buf];
   if (ed.note) await closeEditor();
   if (meta.kind === 'doc') { openLinkedDoc(meta, name, await new Blob(parts).arrayBuffer()); return; }
   importPdf(new File(parts, name, { type: 'application/pdf' }));
@@ -166,10 +189,10 @@ async function openLinkedDoc(meta, name, bytes) {
    bitene (dosyanın değişiklik zamanı OneDrive tarafından güncellenene) kadar yeni yazım bekletilir. */
 const isOneDriveSaf = od => od && od.kind === 'saf' && od.place === 'OneDrive';
 function safSettleEstimate(size) { return clamp(25000 + (size || 0) / 120, 30000, 8 * 60000); } // ~120 KB/sn yükleme varsayımı
-function safSettled(od) {
+async function safSettled(od) {
   const st = od && od.settle; if (!st) return true;
   if (Date.now() > st.until) { od.settle = null; return true; }
-  let m = null; try { m = JSON.parse(Native.docInfo(od.id) || '{}'); } catch (e) { }
+  const m = await nativeAsync('docInfo', od.id);
   if (m && m.lastModified && st.lm0 && m.lastModified !== st.lm0) {
     od.settle = null;
     // boyut bizim son yazdığımızla aynıysa OneDrive yüklemeyi bitirmiştir; değilse dosyayı başka bir cihaz değiştirmiştir
@@ -182,12 +205,14 @@ function safSettled(od) {
 const safWaitT = new Map();
 function deferSafSync(note, bytes) {
   if (safWaitT.has(note.id)) return;
-  const tick = () => {
+  const tick = async () => {
     safWaitT.delete(note.id);
     // not yeniden açıldıysa güncel nesneyi kullan (eski nesneyle eski içerik yazılmasın)
     const n = ed.note && ed.note.id === note.id ? ed.note : note, b = ed.note && ed.note.id === note.id ? ed.pdfBytes : bytes;
     if (!n.od || !n.od.dirty) return;
-    if (!safSettled(n.od)) { safWaitT.set(note.id, setTimeout(tick, 5000)); return; }
+    safWaitT.set(note.id, 0);   // sorgu sürerken ikinci bir bekleme kurulmasın
+    const okk = await safSettled(n.od); safWaitT.delete(note.id);
+    if (!okk) { safWaitT.set(note.id, setTimeout(tick, 5000)); return; }
     syncNote(n, b).then(() => { if (typeof libView !== 'undefined' && !libView.hidden) renderLibrary(); });
   };
   safWaitT.set(note.id, setTimeout(tick, 5000));
@@ -197,7 +222,7 @@ async function sha256Hex(buf) {
 }
 async function syncSaf(note, bytes, opt = {}) {
   const od = note.od;
-  if (isOneDriveSaf(od) && od.mode !== 'copy' && !safSettled(od)) {
+  if (isOneDriveSaf(od) && od.mode !== 'copy' && !(await safSettled(od))) {
     od.dirty = true; await persistNoteRecord(note); setSyncState(note, 'uploading'); deferSafSync(note, bytes);
     return 'wait';
   }
@@ -207,7 +232,7 @@ async function syncSaf(note, bytes, opt = {}) {
     // Yazmadan önce: dosya başka bir cihazda değiştiyse önce birleştir (üzerine yazma).
     // Açılıştaki denetim yapılamadıysa (od.verify) dosyanın içeriğine bakmadan yazılmaz.
     if (od.mode !== 'copy' && !opt.force && od.canWrite !== false) {
-      const ch = od.verify || safRemoteChanged(od);
+      const ch = od.verify || await safRemoteChanged(od);
       if (ch) {
         const m = await safAutoMerge(note, bytes);
         if (m === 'ask' || m === 'fail') { od.state = 'conflict'; await persistNoteRecord(note); setSyncState(note, 'conflict'); return 'conflict'; }
@@ -217,11 +242,12 @@ async function syncSaf(note, bytes, opt = {}) {
       }
     }
     delete note._adopted;
+    const base0 = stickyBase(note);   // yazılacak hâl: kayıt sürerken eklenen notlar tabana karışmasın
     od.rev = (od.rev || 0) + 1; note._rev = knDevId() + ':' + od.rev;
     let out; try { out = await buildPdf(note, bytes); } finally { delete note._rev; }
     if (od.mode !== 'copy') {
       // dosya kısaltılamazsa sonda artık kalmasın: yeni içerik, dosyanın şimdiki boyuna doldurulur (padPdfTo)
-      let cur = -1; try { const m = JSON.parse(Native.docInfo(od.id) || '{}'); if (m && m.size >= 0) cur = +m.size; } catch (e) { }
+      let cur = -1; { const m = await nativeAsync('docInfo', od.id); if (m && m.size >= 0) cur = +m.size; }
       const target = Math.max(cur, od.size || 0);
       if (target > out.length && target - out.length < 64 * 1024 * 1024) out = padPdfTo(out, target);
     }
@@ -229,7 +255,7 @@ async function syncSaf(note, bytes, opt = {}) {
     const hash = await sha256Hex(out);
     if (od.mode !== 'copy' && hash && od.hash === hash && !opt.force) {
       // içerik son kaydedilenle aynı: OneDrive'a yeniden yükleme yok
-      od.dirty = false; od.state = 'synced'; od.base = stickyBase(note); pushBody(od, body); await persistNoteRecord(note); setSyncState(note, 'synced'); return 'ok';
+      od.dirty = false; od.state = 'synced'; od.base = base0; pushBody(od, body); await persistNoteRecord(note); setSyncState(note, 'synced'); return 'ok';
     }
     if (od.mode === 'copy') {
       const r = await nativeDoc.saveLink(safeName(od.name.replace(/\.pdf$/i, '') + ' (notlu)') + '.pdf', blob);
@@ -244,7 +270,7 @@ async function syncSaf(note, bytes, opt = {}) {
     if (r.status === 'ok') { buildNotice(od);
       od.sizes = [...new Set([r.size, od.size, ...(od.sizes || [])].filter(x => x != null && x >= 0))].slice(0, 12);
       od.lm = r.lastModified || 0; od.eTag = String(od.lm); od.size = r.size; od.syncedAt = Date.now(); od.dirty = false; od.state = 'synced'; od.hash = hash;
-      od.base = stickyBase(note); pushBody(od, body); // bir sonraki birleştirmenin tabanı
+      od.base = base0; pushBody(od, body); // bir sonraki birleştirmenin tabanı
       od.hashes = [hash, ...(od.hashes || []).filter(x => x !== hash)].slice(0, 8);   // kendi yazdıklarımızı tanımak için
       od.settle = isOneDriveSaf(od) ? { lm0: od.lm, at: Date.now(), until: Date.now() + safSettleEstimate(r.size) } : null;
       await persistNoteRecord(note); setSyncState(note, 'synced'); return 'ok'; }
@@ -270,6 +296,7 @@ async function syncSaf(note, bytes, opt = {}) {
    ========================================================= */
 const FTAG = (EMBED ? 's' : 'm') + Math.random().toString(36).slice(2, 6), fetchReqs = new Map();
 window.__docFetched = j => { let r; try { r = JSON.parse(j); } catch (e) { return; } const f = fetchReqs.get(r.id); if (f) { fetchReqs.delete(r.id); f(r); } };
+if (window.__fwdSide) { window.__fwdSide('__docFetched'); window.__fwdSide('__nativeCall'); }   // yan belge de cevabını alsın
 function safFetch(od) {
   return new Promise((res, rej) => {
     if (!Native || !Native.docFetch) { rej(new Error('Bu sürüm dosyayı okuyamıyor')); return; }
@@ -278,20 +305,18 @@ function safFetch(od) {
     fetchReqs.set(id, r => {
       clearTimeout(to);
       if (!r.ok) { rej(new Error(r.error || 'Dosya okunamadı')); return; }
-      try {
-        const parts = [];
-        for (let i = 0; i < r.chunks; i++) { const bin = atob(Native.docFetchChunk(id, i)); const u = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k); parts.push(u); }
-        Native.docFetchDone(id);
-        new Blob(parts).arrayBuffer().then(buf => res({ bytes: buf, lm: r.lastModified || 0, size: r.size }), rej);
-      } catch (e) { try { Native.docFetchDone(id); } catch (er) { } rej(e); }
+      (async () => {
+        const buf = (Native.call && await nativeBytes('/__kn/fetch/' + id, r.size)) || await b64Parts(r.chunks, i => Native.docFetchChunk(id, i));
+        Native.docFetchDone(id); res({ bytes: buf, lm: r.lastModified || 0, size: r.size });
+      })().catch(e => { try { Native.docFetchDone(id); } catch (er) { } rej(e); });
     });
     try { Native.docFetch(od.id, id); } catch (e) { clearTimeout(to); fetchReqs.delete(id); rej(e); }
   });
 }
 /* Dosya bu cihazın son eşitlemesinden sonra başka yerde değişti mi? (OneDrive'ın bizim yazımızı tamamlaması değişiklik sayılmaz) */
-function safRemoteChanged(od) {
+async function safRemoteChanged(od) {
   if (!Native || !od || od.kind !== 'saf' || od.mode === 'copy') return null;
-  let m = null; try { m = JSON.parse(Native.docInfo(od.id) || '{}'); } catch (e) { }
+  const m = await nativeAsync('docInfo', od.id);
   if (!m || !m.lastModified || !od.lm || m.lastModified === od.lm) return null;
   const known = new Set([od.size, ...(od.sizes || [])].filter(x => x != null && x >= 0));
   if (m.size != null && m.size >= 0 && known.has(m.size)) return null;
@@ -400,8 +425,8 @@ window.safTakeNotes = async (note, bytes) => {
 const CHECK_MAX = 80 * 1024 * 1024, checking = new WeakMap();   // açılış denetimi sürerken yazma bekler (Promise nota konamaz: IndexedDB'ye yazılamaz)
 async function safCheckNow(note, manual) {
   const od = note.od;
-  let info = null; try { info = JSON.parse(Native.docInfo(od.id) || '{}'); } catch (e) { }
-  const meta = safRemoteChanged(od);
+  const info = await nativeAsync('docInfo', od.id);
+  const meta = await safRemoteChanged(od);
   if (!Native.docFetch || (info && info.size > CHECK_MAX && !meta && !manual)) return meta ? 'changed' : 'skip';
   if (ed.note === note) renderStatus('checking');
   const r = await safAutoMerge(note, ed.note === note ? ed.pdfBytes : null);

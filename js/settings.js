@@ -4,7 +4,7 @@
    Solda bölümler, sağda o bölümün ayarları (gruplu kartlar). Dar ekranda bölümler üstte yatay sekme olur.
    Düzenleyicideki ⋯ paneli yalnızca sık kullanılan işlemleri gösterir; ayrıntılar buradadır.
    ========================================================= */
-const APP_VERSION = '3.4.0';
+const APP_VERSION = '3.5.0';
 const SET_SECTIONS = [
   { id: 'view', name: 'Görünüm', ic: 'moon', lead: 'Tema, düzenleyici göstergeleri ve yan yana belge.' },
   { id: 'pen', name: 'S Pen ve dokunma', ic: 'pen', lead: 'Parmakla çizim, yan tuş ve hareketler.' },
@@ -80,7 +80,7 @@ function setBuild(id, close) {
     sGroup('Hareketler', [
       toggleRow('sTwo2', 'İki parmakla dokun: geri al', S.prefs.twoTap, v => { S.prefs.twoTap = v; saveSettings(); }, 'Üç parmakla dokunmak yineler'),
       toggleRow('sHover2', 'Havada imleç', S.prefs.hover, v => { S.prefs.hover = v; saveSettings(); }, 'Kalem yaklaşınca uç boyutunu gösterir'),
-      toggleRow('sScr2', 'Karalayarak sil', S.feel.scratch !== false, v => { S.feel.scratch = v; saveSettings(); }, 'Yazının üzerini zikzakla karalayınca silinir')
+      toggleRow('sScr2', 'Silmek için karala', S.feel.scratch !== false, v => { S.feel.scratch = v; saveSettings(); }, 'Yazının üzerini zikzakla karalayınca silinir')
     ]),
     sGroup('S Pen testi', [setPenPad()])
   ];

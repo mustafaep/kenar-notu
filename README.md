@@ -49,7 +49,11 @@ aynı APK telefonda kalemsiz bir okuma ve not görünümüyle açılıyor.
 
 **S Pen ile yazma**
 - Basınç ve eğim duyarlı dolma, tükenmez, kurşun, kaligrafi, fırça ve fosforlu kalem.
-- Yan tuşla geçici silgi, havada imleç, titremeyi azaltma.
+- **Yazarken düzeltme:** çizgi stabilizasyonu titremeyi ve küçük kancaları temizler, harf biçimini korur. Uç keskinliği,
+  basınç duyarlılığı ve stabilizasyon her kalem için ayrı ayarlanır.
+- **Şekil kalemi:** serbest çizgi, kalem kalkınca çizgi, ok, elips, üçgen, dörtgen ya da çokgen olur; sürekli, kesikli, noktalı.
+- **Kalem hareketleri:** çiz ve tut, silmek için karala, seçim için daire çiz.
+- Yan tuşla geçici silgi, havada imleç.
 - **Kenardaki geri hareketine karşı koruma:** kalemin hizasındaki kenar şeridi Android'in geri hareketinden muaf;
   yazarken gelen geri yok sayılır, notu kapatan geri iki kez istenir.
 - **Avuç koruması:** avuç kalemden önce değip sayfayı kaydırırsa, kalem yaklaşınca kayma geri alınır; Android'in
@@ -174,9 +178,11 @@ css/                 Stiller, yazı tipi tanımları
 js/                  Uygulama kodu
   util.js            Ayarlar, simgeler, ortak bileşenler
   ink.js             Kalem dinamiği, çizim, metin kutuları
+  stroke.js          Yazarken düzeltme (stabilizasyon) ve şekil tanıma
   editor.js          Düzenleyici: araçlar, seçim, silgi, karalayarak silme
   pages.js           Sayfa paneli, tüm sayfalar, arama
   pdfio.js           PDF okuma ve notlu PDF üretme (pdf-lib, qpdf)
+  pdfworker.js       PDF'i arka planda hazırlayan iş parçacığı
   hand.js            El yazısını düzelt
   settings.js        Ayarlar ekranı
   usage.js           Harcama: token kaydı, fiyatlar, grafik

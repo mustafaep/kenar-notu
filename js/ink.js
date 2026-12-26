@@ -6,7 +6,7 @@
 
 /* Basınç, eğim, yön ve hızdan genişlik */
 function penWidth(type, size, p, tilt, dir, speed) {
-  const sens = S.feel.pressure;
+  const sens = feelOf(type).pr;
   let k = 1;
   switch (type) {
     case 'ballpoint': k = .8 + .35 * p; break;
@@ -25,19 +25,63 @@ function penWidth(type, size, p, tilt, dir, speed) {
 
 /* Darbe: {id, t:tür, c:renk, o:opaklık, p:Float32Array [x,y,genişlik,...]} sayfa noktası (pt) cinsinden.
    Çizim: her nokta bir daire + ardışık noktalar arasında yamuk; sıfır-dışı doldurma ile tek parça, eşit opaklık. */
-const pathCache = new WeakMap(), bbCache = new WeakMap();
+const pathCache = new WeakMap(), bbCache = new WeakMap(), uniCache = new WeakMap();
+/* Darbe geometrisi (3.5): sınırlı sayıda dönüş noktası dışında tek bir dış hat (sol kenar gidiş, sağ kenar dönüş).
+   Eskiden her noktaya bir daire + her aralığa bir yamuk çiziliyordu; 90 noktalı bir harf 180 parça ediyordu.
+   Şimdi birkaç parça: ekranda çizim ve PDF çok daha hafif, görüntü aynı. K = { M(x,y), L(x,y), Z(), C(x,y,r) } */
+function strokeGeom(p, n, K) {
+  if (!n) return;
+  const R = i => Math.max(.12, p[3 * i + 2] / 2);
+  // üst üste binen noktaları atla
+  const ix = [0]; for (let i = 1; i < n; i++) { const j = ix[ix.length - 1]; if (Math.hypot(p[3 * i] - p[3 * j], p[3 * i + 1] - p[3 * j + 1]) > .02 || i === n - 1) ix.push(i); }
+  const m = ix.length; K.C(p[0], p[1], R(0));
+  if (m < 2) return;
+  const ux = new Float64Array(m - 1), uy = new Float64Array(m - 1), ln = new Float64Array(m - 1);
+  for (let k = 0; k < m - 1; k++) { const i = ix[k], j = ix[k + 1], dx = p[3 * j] - p[3 * i], dy = p[3 * j + 1] - p[3 * i + 1], l = Math.hypot(dx, dy) || 1e-6; ux[k] = dx / l; uy[k] = dy / l; ln[k] = l; }
+  let L = [], Q = [];
+  const flush = () => { if (L.length >= 4) { K.M(L[0], L[1]); for (let k = 2; k < L.length; k += 2) K.L(L[k], L[k + 1]); for (let k = Q.length - 2; k >= 0; k -= 2) K.L(Q[k], Q[k + 1]); K.Z(); } L = []; Q = []; };
+  const edge = (x, y, r, nx, ny) => { L.push(x + nx * r, y + ny * r); Q.push(x - nx * r, y - ny * r); };
+  edge(p[0], p[1], R(0), -uy[0], ux[0]);
+  for (let k = 1; k < m; k++) {
+    const i = ix[k], x = p[3 * i], y = p[3 * i + 1], r = R(i);
+    if (k === m - 1) { edge(x, y, r, -uy[k - 1], ux[k - 1]); break; }
+    const dot = ux[k - 1] * ux[k] + uy[k - 1] * uy[k], cr = Math.abs(ux[k - 1] * uy[k] - uy[k - 1] * ux[k]);
+    // keskin dönüş ya da kalınlığa göre çok dar kavis: parça biter, uca daire konur (içe katlanma olmasın)
+    if (dot < .72 || r * cr > Math.min(ln[k - 1], ln[k]) * .85) { edge(x, y, r, -uy[k - 1], ux[k - 1]); flush(); K.C(x, y, r); edge(x, y, r, -uy[k], ux[k]); continue; }
+    let nx = -(uy[k - 1] + uy[k]), ny = ux[k - 1] + ux[k]; const q = Math.hypot(nx, ny) || 1; edge(x, y, r, nx / q, ny / q);
+  }
+  flush(); K.C(p[3 * (n - 1)], p[3 * (n - 1) + 1], R(n - 1));
+}
 function buildPath(p, n, P) {
   P = P || new Path2D();
-  for (let i = 0; i < n; i++) { const x = p[3 * i], y = p[3 * i + 1], r = Math.max(.12, p[3 * i + 2] / 2); P.moveTo(x + r, y); P.arc(x, y, r, 0, Math.PI * 2); }
-  for (let i = 0; i < n - 1; i++) {
-    const x0 = p[3 * i], y0 = p[3 * i + 1], r0 = Math.max(.12, p[3 * i + 2] / 2), x1 = p[3 * i + 3], y1 = p[3 * i + 4], r1 = Math.max(.12, p[3 * i + 5] / 2);
-    const dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy); if (L < 1e-4) continue;
-    const nx = -dy / L, ny = dx / L;
-    P.moveTo(x0 + nx * r0, y0 + ny * r0); P.lineTo(x0 - nx * r0, y0 - ny * r0); P.lineTo(x1 - nx * r1, y1 - ny * r1); P.lineTo(x1 + nx * r1, y1 + ny * r1); P.closePath();
-  }
+  // dış hattın yönü (sol → sağ) saat yönünde: daireler de aynı yönde olmalı ki sıfır-dışı doldurmada delik oluşmasın
+  strokeGeom(p, n, { M: (x, y) => P.moveTo(x, y), L: (x, y) => P.lineTo(x, y), Z: () => P.closePath(), C: (x, y, r) => { P.moveTo(x + r, y); P.arc(x, y, r, 0, Math.PI * 2, true); } });
   return P;
 }
-function strokePath(s) { let P = pathCache.get(s); if (!P) { P = buildPath(s.p, s.p.length / 3); pathCache.set(s, P); } return P; }
+function strokePath(s) { let P = pathCache.get(s); if (!P) { P = isLineStroke(s) ? centerPath(s.p, s.p.length / 3) : buildPath(s.p, s.p.length / 3); pathCache.set(s, P); } return P; }
+/* Kalınlığı sabit darbeler (şekil kalemi, fosforlu, çizim) doğrudan "çizgi" olarak çizilir: en hızlısı ve kesikli/noktalı olabilir */
+function uniformWidth(s) {
+  let u = uniCache.get(s); if (u !== undefined) return u;
+  const p = s.p, w = p[2]; u = p.length > 3 ? w : 0;
+  for (let i = 5; i < p.length; i += 3) if (Math.abs(p[i] - w) > w * .015) { u = 0; break; }
+  uniCache.set(s, u); return u;
+}
+const isLineStroke = s => !!s.d || uniformWidth(s) > 0;
+function centerPath(p, n, P) {
+  P = P || new Path2D(); P.moveTo(p[0], p[1]);
+  for (let i = 1; i < n; i++) P.lineTo(p[3 * i], p[3 * i + 1]);
+  const l = 3 * (n - 1); if (n > 3 && Math.hypot(p[l] - p[0], p[l + 1] - p[1]) < .05) P.closePath();
+  return P;
+}
+/* çizgi biçimi: d = 'dash' (kesikli) | 'dot' (noktalı) */
+function dashOf(d, w) { return d === 'dash' ? [w * 3.2 + 2, w * 2.2 + 2] : d === 'dot' ? [.01, w * 2.1 + 1] : []; }
+const strokeW = s => uniformWidth(s) || s.p[2] || 1;
+/* bir sayfanın içeriğinin kısa imzası: sayfa değişti mi? (tablete kayıt ve PDF önbelleği bunu kullanır) */
+const hashStr = s => { let a = 5381, b = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = (a * 33) ^ c; b = (b * 31) ^ c; } return (a >>> 0).toString(36) + (b >>> 0).toString(36) + s.length; };
+function annSig(A) {
+  const q = (A.s || []).map(s => { const p = s.p, n = p.length; return s.id + n + s.c + s.o + (s.d || '') + s.t + Math.round(((p[0] || 0) + (p[1] || 0) * 3 + (p[n - 3] || 0) * 5 + (p[n - 2] || 0) * 7 + (p[2] || 0) * 11) * 50); }).join();
+  return hashStr(q + '#' + JSON.stringify(A.t || []) + '#' + (A.i || []).map(m => { const { src, ...r } = m; return JSON.stringify(r) + (src || '').length + (src || '').slice(-24); }).join('|') + '#' + JSON.stringify(A.n || []));
+}
 function strokeBB(s) {
   let b = bbCache.get(s); if (b) return b;
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; const p = s.p;
@@ -57,14 +101,18 @@ function pencilPattern(ctx, color) {
 }
 function paintStroke(ctx, s, path) {
   ctx.globalAlpha = s.o;
-  ctx.fillStyle = s.t === 'pencil' ? pencilPattern(ctx, s.c) : s.c;
-  ctx.fill(path || strokePath(s));
+  const col = s.t === 'pencil' ? pencilPattern(ctx, s.c) : s.c;
+  if (!path && isLineStroke(s)) {
+    const w = strokeW(s); ctx.strokeStyle = col; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    if (s.d) ctx.setLineDash(dashOf(s.d, w));
+    ctx.stroke(strokePath(s)); if (s.d) ctx.setLineDash([]);
+  } else { ctx.fillStyle = col; ctx.fill(path || strokePath(s)); }
   ctx.globalAlpha = 1;
 }
 function transformStroke(s, m) {
   const k = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])); const p = s.p, q = new Float32Array(p.length);
   for (let i = 0; i < p.length; i += 3) { const x = p[i], y = p[i + 1]; q[i] = m[0] * x + m[2] * y + m[4]; q[i + 1] = m[1] * x + m[3] * y + m[5]; q[i + 2] = p[i + 2] * k; }
-  return { id: uid(), t: s.t, c: s.c, o: s.o, p: q };
+  return { ...s, id: uid(), p: q };
 }
 function simStroke(type, size, color, o, pts) {
   const out = []; let last = null;
@@ -84,7 +132,14 @@ function miniStroke(canvas, type, cfg, wide) {
   canvas.width = Math.round(W * d); canvas.height = Math.round(H * d);
   const ctx = canvas.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, W, H);
   const size = wide ? cfg.size : Math.min(cfg.size, type === 'hl' ? 10 : 6) * (type === 'brush' || type === 'calli' ? .8 : 1);
+  if (type === 'shape') { // şekil kalemi: daire + kare + çizgi
+    const w = Math.min(size, wide ? 8 : 2.2), r = Math.min(H * .3, W * (wide ? .12 : .24)), y = H / 2, sh = wide ? [{ kind: 'ellipse', cx: W * .24, cy: y, rx: r * 1.25, ry: r }, { kind: 'poly', pts: [{ x: W * .42, y: y - r }, { x: W * .42 + r * 2, y: y - r }, { x: W * .42 + r * 2, y: y + r }, { x: W * .42, y: y + r }] }, { kind: 'arrow', pts: [{ x: W * .68, y: y + r * .7 }, { x: W * .9, y: y - r * .7 }, { x: W * .9 - r * .75, y: y - r * .62 }, { x: W * .9, y: y - r * .7 }, { x: W * .9 - r * .22, y: y - .02 * r }] }]
+      : [{ kind: 'ellipse', cx: W * .42, cy: y - r * .15, rx: r, ry: r }, { kind: 'poly', pts: [{ x: W * .48, y: y }, { x: W * .48 + r * 1.5, y: y }, { x: W * .48 + r * 1.5, y: y + r * 1.4 }, { x: W * .48, y: y + r * 1.4 }] }];
+    for (const q of sh) paintStroke(ctx, { t: 'ballpoint', c: cfg.color, o: cfg.o, d: cfg.d || '', p: new Float32Array(shapeOutline(q).flatMap(v => [v.x, v.y, w])) });
+    return;
+  }
   const s = simStroke(type, size, cfg.color, cfg.o, sCurve(10, H / 2, W - 20, wide ? H * .45 : H * .5, 50));
+  { const tip = feelOf(type).tip; if (tip) { const p = s.p, n = p.length / 3, L = Math.max(1, Math.round(n * .3)); for (let i = 0; i < L; i++) { const t = i / L, e = t * (2 - t), k = 1 - .78 * tip * (1 - e); p[3 * i + 2] *= k; p[3 * (n - 1 - i) + 2] *= k; } } }
   if (type === 'hl') ctx.globalCompositeOperation = 'multiply';
   paintStroke(ctx, s);
 }
@@ -101,43 +156,8 @@ function rdp(pts, eps) {
   if (dmax > eps) { const l = rdp(pts.slice(0, idx + 1), eps), r = rdp(pts.slice(idx), eps); return l.slice(0, -1).concat(r); }
   return [a, b];
 }
-function recognize(pts) {
-  if (pts.length < 5) return null;
-  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, len = 0;
-  pts.forEach((q, i) => { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); if (i) len += Math.hypot(q.x - pts[i - 1].x, q.y - pts[i - 1].y); });
-  const diag = Math.hypot(x1 - x0, y1 - y0); if (diag < 10) return null;
-  const a = pts[0], b = pts[pts.length - 1], gap = Math.hypot(b.x - a.x, b.y - a.y);
-  if (gap / len > .92) return { kind: 'line', pts: [a, b] };
-  if (gap > .25 * diag) return null;
-  let v = rdp(pts, diag * .075); v = v.slice(0, -1);
-  for (let pass = 0; pass < 2 && v.length > 3; pass++) {
-    v = v.filter((q, i) => { const p0 = v[(i - 1 + v.length) % v.length], p1 = v[(i + 1) % v.length]; let ang = Math.abs(Math.atan2(p0.y - q.y, p0.x - q.x) - Math.atan2(p1.y - q.y, p1.x - q.x)); if (ang > Math.PI) ang = 2 * Math.PI - ang; return ang < Math.PI * .84; });
-  }
-  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = Math.max(1, (x1 - x0) / 2), ry = Math.max(1, (y1 - y0) / 2);
-  let err = 0; pts.forEach(q => { err += Math.abs(Math.hypot((q.x - cx) / rx, (q.y - cy) / ry) - 1); }); err /= pts.length;
-  if (err < .085) return { kind: 'ellipse', cx, cy, rx, ry };
-  if (v.length === 3) return { kind: 'poly', pts: v };
-  if (v.length === 4) {
-    const ang = v.map((q, i) => { const p0 = v[(i + 3) % 4], p1 = v[(i + 1) % 4]; const d = Math.abs(Math.atan2(p0.y - q.y, p0.x - q.x) - Math.atan2(p1.y - q.y, p1.x - q.x)); return Math.min(d, 2 * Math.PI - d); });
-    const axis = v.every((q, i) => { const n = v[(i + 1) % 4]; const t = Math.atan2(n.y - q.y, n.x - q.x) % (Math.PI / 2); return Math.min(Math.abs(t), Math.PI / 2 - Math.abs(t)) < .17; });
-    if (axis && ang.every(x => Math.abs(x - Math.PI / 2) < .25)) {
-      const xs = v.map(q => q.x).sort((a, b) => a - b), ys = v.map(q => q.y).sort((a, b) => a - b);
-      const L = (xs[0] + xs[1]) / 2, R = (xs[2] + xs[3]) / 2, T = (ys[0] + ys[1]) / 2, B = (ys[2] + ys[3]) / 2;
-      return { kind: 'poly', pts: [{ x: L, y: T }, { x: R, y: T }, { x: R, y: B }, { x: L, y: B }] };
-    }
-    return { kind: 'poly', pts: v };
-  }
-  if (err < .14) return { kind: 'ellipse', cx, cy, rx, ry };
-  return null;
-}
-function shapePoints(sh) {
-  const out = []; const step = 2.5;
-  const seg = (a, b) => { const L = Math.hypot(b.x - a.x, b.y - a.y), n = Math.max(1, Math.ceil(L / step)); for (let i = 0; i < n; i++) out.push({ x: a.x + (b.x - a.x) * i / n, y: a.y + (b.y - a.y) * i / n }); };
-  if (sh.kind === 'line') { seg(sh.pts[0], sh.pts[1]); out.push(sh.pts[1]); }
-  else if (sh.kind === 'poly') { sh.pts.forEach((q, i) => seg(q, sh.pts[(i + 1) % sh.pts.length])); out.push(sh.pts[0]); }
-  else { const per = Math.PI * (3 * (sh.rx + sh.ry) - Math.sqrt((3 * sh.rx + sh.ry) * (sh.rx + 3 * sh.ry))); const n = Math.max(24, Math.ceil(per / step)); for (let i = 0; i <= n; i++) { const t = i / n * Math.PI * 2; out.push({ x: sh.cx + sh.rx * Math.cos(t), y: sh.cy + sh.ry * Math.sin(t) }); } }
-  return out;
-}
+/* tanıma ve şekil noktaları: stroke.js */
+function shapePoints(sh) { return shapeOutline(sh); }
 
 /* Boş sayfa arka planları */
 const BG_NAMES = { plain: 'Boş', lined: 'Çizgili', grid: 'Kareli', dots: 'Noktalı' };

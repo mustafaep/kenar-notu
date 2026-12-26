@@ -1,6 +1,6 @@
 KENAR NOTU — ANDROID KURULUM NOTLARI
 =====================================
-Sürüm 3.4.0 · Paket adı: com.kenarnotu.app · Android 8.0 ve üstü (Galaxy Tab için hazırlandı)
+Sürüm 3.5.0 · Paket adı: com.kenarnotu.app · Android 8.0 ve üstü (Galaxy Tab için hazırlandı)
 
 
 A) APK'YI OLUŞTURMA (bilgisayarda, bir kez)
@@ -113,6 +113,26 @@ G) YENİ (2.2.0)
 - PDF renklerini ters çevirme: ⋯ → "PDF renklerini ters çevir" (gece okuma). İsterseniz araç çubuğuna da
   ay simgesi olarak ekleyebilirsiniz. Kaydedilen PDF'in renkleri değişmez.
 
+
+JJ) YENİ (3.5.0) — donma giderildi (Drive'a arka planda kayıt), düzelten yazı, Şekil kalemi
+-------------------------------------------------------------------------------------------
+- DRIVE / ONEDRIVE KAYDI ARTIK ARKA PLANDA: kayıt sürerken yazmaya ve kaydırmaya devam edilir.
+  · PDF ayrı bir iş parçacığında hazırlanır; değişmeyen sayfalar yeniden üretilmez, dosya küçülür.
+  · Drive'a sorulan sorular (dosya değişmiş mi, boyutu ne) sayfayı bekletmez.
+  · Tablete kayıtta defterin tamamı değil, yalnız değişen sayfa yazılır. Eski notlar olduğu gibi okunur, ilk
+    kaydedişte yeni düzene geçer.
+  · Aralıksız yazarken de en geç 1 dakikada (OneDrive'da 2,5 dakikada) bir dosyaya kaydedilir; kayıt sırasında
+    eklenen çizgiler sonraki kayda kalır, kaybolmaz.
+  · Yan yana belgede sağdaki belge de Drive'dan cevap alır ve uygulama arka plana geçerken kaydedilir.
+- YAZARKEN DÜZELTME (Kalem düğmesine ikinci dokunuş → Yazı hissi): her kalemin kendi ayarı var.
+  · Uç keskinliği · Basınç duyarlılığı · Çizgi stabilizasyonu (Dolma'da %50). Titreme ve baştaki küçük kancalar
+    yazarken temizlenir, köşeler ve harf biçimi korunur. %0: düzeltme yok.
+- ŞEKİL KALEMİ (araç çubuğunda Kalem'in yanında; klavyede D): serbestçe çiz, kalemi kaldırınca düzelir.
+  · Çizgi, köşeli çizgi, ok, daire, elips, üçgen, dörtgen, çokgen; şekle benzemeyen çizgi düzgün eğri olur.
+  · Diğer kalemler gibi renk, kalınlık, opaklık, favori, silgi, seçim, geri al. Ayrıca Sürekli / Kesikli / Noktalı.
+- KALEM HAREKETLERİ (aynı panelde): Çiz ve tut · Silmek için karala · Vurgulayıcıyı da sil · Seçim için daire çiz
+  (yazının etrafına çember çiz, kaldır, çembere basılı tut: içindekiler seçilir).
+- APK'yı yeniden oluşturmak gerekir (Drive sorgularının arka plana alınması Android tarafında).
 
 II) YENİ (3.4.0) — basılı tutma menüsü ayarı, kenarda favori kalemler, kenardaki geri hareketine karşı koruma
 ---------------------------------------------------------------------------------------------------------

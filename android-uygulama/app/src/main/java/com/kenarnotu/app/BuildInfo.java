@@ -1,6 +1,6 @@
 package com.kenarnotu.app;
 
 final class BuildInfo {
-    static final String VERSION = "3.4.0";
+    static final String VERSION = "3.5.0";
     private BuildInfo() { }
 }

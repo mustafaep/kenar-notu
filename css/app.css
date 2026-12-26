@@ -237,6 +237,7 @@ hr.sep{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
 .tbox.editing{box-shadow:0 0 0 calc(1.5px*var(--inv,1)) #2F5BEA;background:rgba(255,255,255,.7)}
 .ov{position:absolute;left:0;top:0;pointer-events:none}
 #hlc{mix-blend-mode:multiply}
+#hlc,#inkc{transform-origin:0 0}
 .selg{position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0}
 .selbox{position:absolute;border:calc(1.5px*var(--si,1)) dashed #2F5BEA;background:rgba(47,91,234,.05)}
 .selh{position:absolute;width:calc(30px*var(--si,1));height:calc(30px*var(--si,1));margin:calc(-15px*var(--si,1)) 0 0 calc(-15px*var(--si,1));border-radius:50%;background:#fff;border:calc(2px*var(--si,1)) solid #2F5BEA;pointer-events:auto;touch-action:none}
@@ -271,9 +272,9 @@ hr.sep{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
 .pop{position:fixed;z-index:60;background:var(--chrome);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);width:min(380px,calc(100vw - 24px));max-height:calc(100% - 24px);overflow:auto;padding:16px;display:flex;flex-direction:column;gap:14px;-webkit-overflow-scrolling:touch}
 .pop h3{margin:0;font:700 17px var(--f-display)}
 .pop .col{display:flex;flex-direction:column;gap:14px}
-.ptypes{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
-.ptype{border:1.5px solid transparent;background:var(--chrome-2);border-radius:12px;padding:6px 2px;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11px;color:var(--muted);min-width:0}
-.ptype canvas{width:52px;height:40px}
+.ptypes{display:grid;grid-template-columns:repeat(6,1fr);gap:5px}
+.ptype{border:1.5px solid transparent;background:var(--chrome-2);border-radius:12px;padding:6px 2px;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:10.5px;color:var(--muted);min-width:0}
+.ptype canvas{width:46px;height:38px}
 .ptype.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}
 .preview{width:100%;height:80px;border-radius:12px;background:#fff;box-shadow:inset 0 0 0 1px var(--line);display:block}
 .tpls{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
@@ -1300,3 +1301,12 @@ html:not(.phone) .bartab[data-st=busy]::after{background:var(--accent)}
 .sellist .ibtn:disabled{opacity:.3}
 .selcfg .toggle{padding:4px 0}
 .edock .dgrip+.dfavs::before{display:none}
+/* 3.5: kalem paneli iki sütun (tablette aşağı kaydırmadan görünsün) */
+.penp2{display:flex;flex-direction:column;gap:14px}
+.penp2>.pcol2{border-top:1px solid var(--line);padding-top:12px}
+.penfeel .hint{color:var(--muted);font-size:12px;margin-top:-6px}
+@media (min-width:820px){
+  .pop:has(>.penp2){width:min(740px,calc(100vw - 24px));max-width:none}
+  .penp2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;align-items:start}
+  .penp2>.pcol2{border-top:0;border-left:1px solid var(--line);padding:0 0 0 22px}
+}

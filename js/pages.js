@@ -67,7 +67,7 @@ function cloneCanvas(c) { const n = document.createElement('canvas'); n.width = 
 function drawPanelThumb(holder) {
   const pv = holder._pv; const key = pv.meta.id + ':' + (ed.pageVer.get(pv.meta.id) || 0);
   const cached = thumbCache.get(key); if (cached) { holder.innerHTML = ''; holder.append(cloneCanvas(cached)); return; }
-  enqueue(1e6, async () => { if (!holder.isConnected || !ed.note) return; const c = await renderThumb(pv.meta, ed.note.ann[pv.meta.id], ed.pdf, 240); thumbCache.set(key, c); holder.innerHTML = ''; holder.append(cloneCanvas(c)); });
+  enqueue(1e6, async () => { if (!holder.isConnected || !ed.note) return; const c = await renderThumb(pv.meta, ed.note.ann[pv.meta.id], ed.pdf, 240); thumbCache.set(key, c); while (thumbCache.size > 160) thumbCache.delete(thumbCache.keys().next().value); holder.innerHTML = ''; holder.append(cloneCanvas(c)); });
 }
 
 /* ---------- sayfa işlemleri ---------- */

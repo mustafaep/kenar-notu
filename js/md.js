@@ -166,7 +166,7 @@ async function loadEmbeds(a) {
     if (!MDV.note || !MDV.note.vault || !vaultReady()) continue;
     try {
       const f = await vaultResolve(MDV.note.vault, name); if (!f) continue;
-      const r = JSON.parse(Native.treeRead(MDV.note.vault.tree, f.id, 'b64') || '{}'); if (!r.ok) continue;
+      const r = (await nativeAsync('treeRead', MDV.note.vault.tree, f.id, 'b64')) || {}; if (!r.ok) continue;
       const mime = /\.png$/i.test(name) ? 'image/png' : /\.gif$/i.test(name) ? 'image/gif' : /\.webp$/i.test(name) ? 'image/webp' : /\.svg$/i.test(name) ? 'image/svg+xml' : 'image/jpeg';
       if (mime === 'image/svg+xml') continue;   // güvenlik: svg gömülmez
       el.replaceWith(h('img', { src: 'data:' + mime + ';base64,' + r.b64, alt: name, loading: 'lazy' }));
@@ -406,15 +406,15 @@ function pickVault() {
   if (!Native || !Native.treePick) { toast('Kasa klasörü yalnız Android uygulamasında seçilebilir. Burada “Markdown dosyası ekle”yi kullanın.', 3800); return Promise.resolve(null); }
   return new Promise(res => { treeWait = r => { if (r && r.uri) { S.vault = { tree: r.uri, root: r.root, name: r.name || 'Kasa' }; saveSettings(); res(S.vault); } else res(null); }; Native.treePick(); });
 }
-function treeList(tree, doc) { let r = []; try { r = JSON.parse(Native.treeList(tree, doc) || '[]'); } catch (e) { } return Array.isArray(r) ? r : []; }
+async function treeList(tree, doc) { const r = await nativeAsync('treeList', tree, doc); return Array.isArray(r) ? r : []; }
 /* kasada ada göre dosya bul: önce aynı klasör, sonra kök, sonra tüm kasa (en fazla 3000 öğe) */
 async function vaultResolve(v, name) {
   const want = name.split('/').pop().toLowerCase();
-  const inDir = d => treeList(v.tree, d).find(f => !f.dir && f.name.toLowerCase() === want);
-  let f = inDir(v.parent); if (f) return f;
-  f = inDir(S.vault.root); if (f) return f;
+  const inDir = async d => (await treeList(v.tree, d)).find(f => !f.dir && f.name.toLowerCase() === want);
+  let f = await inDir(v.parent); if (f) return f;
+  f = await inDir(S.vault.root); if (f) return f;
   const q = [S.vault.root]; let seen = 0;
-  while (q.length && seen < 3000) { const d = q.shift(); for (const e of treeList(v.tree, d)) { seen++; if (e.dir) { if (!/^\./.test(e.name)) q.push(e.id); } else if (e.name.toLowerCase() === want) return e; } await new Promise(r => setTimeout(r, 0)); }
+  while (q.length && seen < 3000) { const d = q.shift(); for (const e of await treeList(v.tree, d)) { seen++; if (e.dir) { if (!/^\./.test(e.name)) q.push(e.id); } else if (e.name.toLowerCase() === want) return e; } await new Promise(r => setTimeout(r, 0)); }
   return null;
 }
 async function openWikiLink(target) {
@@ -436,7 +436,7 @@ async function openVaultEntry(f, parent, dirPath) {
     return;
   }
   const pr = progress('Açılıyor…');
-  let r = {}; try { r = JSON.parse(Native.treeRead(v.tree, f.id, 'text') || '{}'); } catch (e) { r = { error: e.message }; }
+  const r = (await nativeAsync('treeRead', v.tree, f.id, 'text')) || { error: 'yanıt gelmedi' };
   pr.done();
   if (!r.ok) { toast('Dosya okunamadı: ' + (r.error || ''), 3200); return; }
   const id = vaultIndex()[f.id]; let n = id ? await Store.get('notes', id) : null;
@@ -457,10 +457,10 @@ async function openVaultEntry(f, parent, dirPath) {
   };
 }
 async function refreshFromVault(n, manual) {
-  let st = {}; try { st = JSON.parse(Native.treeStat(n.vault.tree, n.vault.doc) || '{}'); } catch (e) { }
+  const st = (await nativeAsync('treeStat', n.vault.tree, n.vault.doc)) || {}; if (MDV.note !== n) return;
   if (!st.ok) { setMdStatus('Kasadaki dosyaya ulaşılamadı; son okunan hâli gösteriliyor', true); return; }
   if (!manual && st.lm && st.lm === n.vault.lm && st.size === n.vault.size) return;
-  let r = {}; try { r = JSON.parse(Native.treeRead(n.vault.tree, n.vault.doc, 'text') || '{}'); } catch (e) { }
+  const r = (await nativeAsync('treeRead', n.vault.tree, n.vault.doc, 'text')) || {};
   if (!r.ok || MDV.note !== n) return;
   n.vault.lm = r.lm; n.vault.size = r.size;
   if (r.text !== MDV.text) {
@@ -474,9 +474,9 @@ const cvName = n => (n.vault.name || n.name).replace(/\.(md|markdown|pdf)$/i, ''
 async function shaText(t) { return knSha(te.encode(String(t).replace(/\s+$/, ''))); }
 async function vaultCanvasRead(n) {
   const v = n.vault; v.cv = v.cv || {};
-  if (!v.cv.doc) { const f = treeList(v.tree, v.parent).find(x => !x.dir && x.name === cvName(n)); if (f) v.cv.doc = f.id; }
+  if (!v.cv.doc) { const f = (await treeList(v.tree, v.parent)).find(x => !x.dir && x.name === cvName(n)); if (f) v.cv.doc = f.id; }
   if (!v.cv.doc) return null;
-  const r = JSON.parse(Native.treeRead(v.tree, v.cv.doc, 'text') || '{}');
+  const r = (await nativeAsync('treeRead', v.tree, v.cv.doc, 'text')) || { error: 'yanıt gelmedi' };
   if (!r.ok) { if (/bulunamad|not found|FileNotFound/i.test(r.error || '')) { v.cv.doc = null; return null; } throw new Error(r.error || 'okunamadı'); }
   let d; try { d = JSON.parse(r.text || '{}'); } catch (e) { throw new Error('Tuval dosyası bozuk (JSON değil); üzerine yazılmadı'); }
   return { data: cvNormalize(d), text: r.text, hash: await shaText(r.text), lm: r.lm };
@@ -512,7 +512,7 @@ async function vaultCanvasSave(n, force) {
     }
     const text = cvSer(data);
     if (rm && text === rm.text) { v.cv.hash = rm.hash; n.canvasBase = data; n._cvDirty = false; await persistNoteRecord(n); return; }
-    const r = JSON.parse(Native.treeWrite(v.tree, v.parent, v.cv.doc || '', cvName(n), text, 'application/json') || '{}');
+    const r = (await nativeAsync('treeWrite', v.tree, v.parent, v.cv.doc || '', cvName(n), text, 'application/json')) || {};
     if (!r.ok) throw new Error(r.error || 'yazılamadı');
     v.cv.doc = r.doc; v.cv.lm = r.lm; v.cv.hash = await shaText(text); n.canvasBase = data; n._cvDirty = false;
     await persistNoteRecord(n);
@@ -537,8 +537,9 @@ async function openVaultBrowser() {
     const cur = stack[stack.length - 1];
     crumbs.innerHTML = ''; stack.forEach((s, i) => { if (i) crumbs.append(h('span', null, '›')); crumbs.append(h('button', { type: 'button', class: 'linkish', onclick: () => { stack.length = i + 1; draw(); } }, s.name)); });
     list.innerHTML = ''; list.append(h('p', { class: 'muted' }, 'Yükleniyor…'));
-    setTimeout(() => {
-      const items = treeList(S.vault.tree, cur.id).filter(f => !/^\./.test(f.name) && (f.dir || /\.(md|markdown|pdf)$/i.test(f.name)))
+    setTimeout(async () => {
+      const all = await treeList(S.vault.tree, cur.id); if (stack[stack.length - 1] !== cur) return;   // bu arada başka klasöre geçildi
+      const items = all.filter(f => !/^\./.test(f.name) && (f.dir || /\.(md|markdown|pdf)$/i.test(f.name)))
         .sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, 'tr'));
       list.innerHTML = '';
       if (!items.length) list.append(h('p', { class: 'muted' }, 'Bu klasörde Markdown ya da PDF yok.'));

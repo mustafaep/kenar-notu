@@ -35,6 +35,7 @@ function icon(path, cls) { const s = document.createElementNS('http://www.w3.org
 const IC = {
   back: '<path d="M15 5l-7 7 7 7"/>',
   pen: '<path d="M4 20l1.2-4.6L15.6 5a2.1 2.1 0 013 3L8.2 18.4z"/><path d="M13.5 7l3 3"/>',
+  shapepen: '<circle cx="8.2" cy="8.2" r="4.7"/><path d="M11.5 20.5l1-3.6 6.2-6.3a1.7 1.7 0 012.5 2.4l-6.2 6.4z"/>',
   hl: '<path d="M15 4l5 5-8 8H7v-5z"/><path d="M7 17l-3 3h6"/><path d="M12 7l5 5"/>',
   eraser: '<path d="M4.6 14.6L13.9 5.3a2 2 0 012.8 0l3 3a2 2 0 010 2.8L11 19.8H8.1z"/><path d="M9.5 9.7l5.8 5.8"/><path d="M12 20h8"/>',
   lasso: '<path d="M7.6 16.6C4.9 15.6 3 13.5 3 11c0-3.9 4-7 9-7s9 3.1 9 7-4 7-9 7c-1.2 0-2.3-.2-3.4-.5" stroke-dasharray="2.6 2.4"/><path d="M8.6 17.6c0 1.5-1 2.4-2.3 2.4-1 0-1.8-.7-1.8-1.6 0-1.4 1.7-2.1 4.1-.8"/>',
@@ -147,16 +148,19 @@ async function copyText(t) { try { await navigator.clipboard.writeText(t); toast
 /* =========================================================
    Depolama (IndexedDB; olmazsa bellek)
    ========================================================= */
-const STORES = ['meta', 'notes', 'pdfs', 'shots'];
+/* 'anns' (3.5): çizim ve metinler sayfa sayfa saklanır (anahtar "<not>|<sayfa>"). Eskiden her çizgiden sonra defterin
+   tamamı yeniden yazılıyordu; kalın defterde bu, yazarken takılma demekti. Şimdi yalnız değişen sayfa yazılır.
+   Eski kayıtlar olduğu gibi okunur, ilk kaydedişte yeni düzene geçer. */
+const STORES = ['meta', 'notes', 'pdfs', 'shots', 'anns'];
 const Store = {
   db: null, ok: false, mem: Object.fromEntries(STORES.map(s => [s, new Map()])),
   async open() {
     try {
       this.db = await new Promise((res, rej) => {
-        const r = indexedDB.open('kenar-notu', 2);
+        const r = indexedDB.open('kenar-notu', 3);
         r.onupgradeneeded = () => { const d = r.result; for (const n of STORES) if (!d.objectStoreNames.contains(n)) d.createObjectStore(n, { keyPath: 'id' }); };
         r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); r.onblocked = () => rej(new Error('blocked'));
-        setTimeout(() => rej(new Error('timeout')), 5000);
+        setTimeout(() => rej(new Error('timeout')), 15000);
       });
       this.ok = true;
       try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { }
@@ -168,9 +172,30 @@ const Store = {
       tx.oncomplete = () => res(r && r.result); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
     });
   },
-  async get(s, id) { if (!this.ok) return this.mem[s].get(id); try { return await this.req(s, 'readonly', o => o.get(id)); } catch (e) { return this.mem[s].get(id); } },
-  async put(s, v) { if (!this.ok) { this.mem[s].set(v.id, v); return; } try { await this.req(s, 'readwrite', o => o.put(v)); } catch (e) { this.mem[s].set(v.id, v); if (e && e.name === 'QuotaExceededError') toast('Depolama alanı doldu. Eski notları silin.', 4000); } },
-  async del(s, id) { this.mem[s].delete(id); if (!this.ok) return; try { await this.req(s, 'readwrite', o => o.delete(id)); } catch (e) { } },
+  sigs: new Map(),   // not → (sayfa → son yazılan hâlin imzası)
+  annRange: id => IDBKeyRange.bound(id + '|', id + '|\uffff'),
+  async getNote(id) {
+    const tx = this.db.transaction(['notes', 'anns'], 'readonly'); let rec = null, parts = [];
+    tx.objectStore('notes').get(id).onsuccess = e => { rec = e.target.result; if (rec && rec.split) tx.objectStore('anns').getAll(this.annRange(id)).onsuccess = ev => { parts = ev.target.result; }; };
+    await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = tx.onabort = () => rej(tx.error); });
+    if (!rec) return rec;
+    if (rec.split) { delete rec.split; rec.ann = {}; const m = new Map(); for (const q of parts) { const pid = q.id.slice(id.length + 1); rec.ann[pid] = q.a; m.set(pid, annSig(q.a)); } this.sigs.set(id, m); }
+    return rec;
+  },
+  async putNote(v) {
+    const { ann = {}, ...base } = v, old = this.sigs.get(v.id), sig = new Map(), puts = [];
+    for (const pid in ann) { const q = annSig(ann[pid]); sig.set(pid, q); if (!old || old.get(pid) !== q) puts.push({ id: v.id + '|' + pid, a: ann[pid] }); }
+    const dels = old ? [...old.keys()].filter(k => !sig.has(k)) : null;
+    const tx = this.db.transaction(['notes', 'anns'], 'readwrite'), A = tx.objectStore('anns');
+    const done = new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = tx.onabort = () => rej(tx.error); });
+    if (!old) A.delete(this.annRange(v.id)); else for (const k of dels) A.delete(v.id + '|' + k);
+    for (const q of puts) A.put(q);
+    tx.objectStore('notes').put({ ...base, split: 1 });
+    await done; this.sigs.set(v.id, sig);
+  },
+  async get(s, id) { if (!this.ok) return this.mem[s].get(id); if (s === 'notes') { try { return await this.getNote(id); } catch (e) { return this.mem[s].get(id); } } try { return await this.req(s, 'readonly', o => o.get(id)); } catch (e) { return this.mem[s].get(id); } },
+  async put(s, v) { if (!this.ok) { this.mem[s].set(v.id, v); return; } try { if (s === 'notes') await this.putNote(v); else await this.req(s, 'readwrite', o => o.put(v)); } catch (e) { this.mem[s].set(v.id, v); if (e && e.name === 'QuotaExceededError') toast('Depolama alanı doldu. Eski notları silin.', 4000); } },
+  async del(s, id) { this.mem[s].delete(id); if (!this.ok) return; try { if (s === 'notes') { this.sigs.delete(id); await this.req('anns', 'readwrite', o => o.delete(this.annRange(id))); } await this.req(s, 'readwrite', o => o.delete(id)); } catch (e) { } },
   async all(s) { if (!this.ok) return [...this.mem[s].values()]; try { return await this.req(s, 'readonly', o => o.getAll()); } catch (e) { return [...this.mem[s].values()]; } }
 };
 
@@ -179,19 +204,19 @@ const Store = {
    ========================================================= */
 const PEN_TYPES = [
   { id: 'fountain', name: 'Dolma' }, { id: 'ballpoint', name: 'Tükenmez' }, { id: 'pencil', name: 'Kurşun' },
-  { id: 'calli', name: 'Kaligrafi' }, { id: 'brush', name: 'Fırça' }
+  { id: 'calli', name: 'Kaligrafi' }, { id: 'brush', name: 'Fırça' }, { id: 'shape', name: 'Şekil' }
 ];
-const PEN_NAMES = { fountain: 'Dolma kalem', ballpoint: 'Tükenmez kalem', pencil: 'Kurşun kalem', calli: 'Kaligrafi kalemi', brush: 'Fırça', hl: 'Fosforlu kalem' };
+const PEN_NAMES = { fountain: 'Dolma kalem', ballpoint: 'Tükenmez kalem', pencil: 'Kurşun kalem', calli: 'Kaligrafi kalemi', brush: 'Fırça', shape: 'Şekil kalemi', hl: 'Fosforlu kalem' };
 const PALETTE = ['#1a2033', '#5a6478', '#ffffff', '#c92a2a', '#e8590c', '#f2b705', '#2f9e44', '#0c8599', '#2f5bea', '#6741d9', '#c2255c', '#8a5a2b'];
 const HL_PALETTE = ['#ffd43b', '#8ce99a', '#74c0fc', '#faa2c1', '#ffc078', '#b197fc'];
 const DEF = {
-  pen: { type: 'fountain', fountain: { size: 2.2, color: '#1a2033', o: 1 }, ballpoint: { size: 1.4, color: '#2f5bea', o: 1 }, pencil: { size: 2, color: '#5a6478', o: .9 }, calli: { size: 5, color: '#1a2033', o: 1 }, brush: { size: 7, color: '#c92a2a', o: 1 } },
+  pen: { type: 'fountain', fountain: { size: 2.2, color: '#1a2033', o: 1 }, ballpoint: { size: 1.4, color: '#2f5bea', o: 1 }, pencil: { size: 2, color: '#5a6478', o: .9 }, calli: { size: 5, color: '#1a2033', o: 1 }, brush: { size: 7, color: '#c92a2a', o: 1 }, shape: { size: 1.8, color: '#2f5bea', o: 1, d: '' }, prev: '' },
   hl: { size: 14, color: '#ffd43b', o: .5 },
   eraser: { mode: 'area', size: 28, hlOnly: false },
   lasso: { mode: 'free' },
   text: { font: 'sans', size: 16, color: '#1a2033', bold: false, wt: 0 },
   capture: { mode: 'rect' },
-  feel: { pressure: .75, stab: .2, tilt: true, shape: true, scratch: true },
+  feel: { pressure: .75, stab: .2, tilt: true, shape: true, scratch: true, scratchAll: true, circle: true },
   prefs: { finger: 'auto', side: 'eraser', twoTap: true, hover: true, penSeen: false, theme: 'system', invert: false, zoomCtl: true, pager: true, readOnly: false, splitPos: 'auto', pan: 'rd', panStep: 50 },
   toolbar: null, splitW: 0.42, splitH: 0.48, dictBox: null, folders: [], panelTab: 'pages',
   od: { clientId: '', saveMode: 'overwrite', auto: true },

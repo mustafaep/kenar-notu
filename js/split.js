@@ -187,9 +187,10 @@ if (EMBED) {
   }, true);
   // Android köprüsü olaylarını yan tarafa da ilet
   const fwd = name => { const base = window[name]; window[name] = (...a) => { const r = base ? base(...a) : undefined; try { const w = sideWin(); if (w && w[name]) w[name](...a); } catch (e) { } return r; }; };
-  fwd('__penButton'); fwd('kenarFlush');
+  fwd('__penButton');
   // el yazısı sonuçları ve tabletteki model durumu: isteği yan belge yaptıysa ona da ulaşsın (kimlikler bölmeye özgü)
-  fwd('__inkResult'); fwd('__inkStatus'); fwd('__localResult'); fwd('__localStatus'); fwd('__docFetched');
+  fwd('__inkResult'); fwd('__inkStatus'); fwd('__localResult'); fwd('__localStatus');
+  window.__fwdSide = fwd;   // native.js kendi olaylarını (kenarFlush, __docFetched, __nativeCall) tanımladıktan sonra iletir; önce iletilirse üzerine yazılır
   const baseBack = window.kenarBack;
   if (baseBack) window.kenarBack = () => {
     const busy = document.querySelector('.modal-back, .od-back, .pfpick, .pfwin') || (pop && !pop.hidden) || ed.capture || ed.editing || ed.sel || TS.sel || dictEl;

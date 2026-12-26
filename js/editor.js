@@ -65,19 +65,30 @@ function applyView() {
   world.style.transform = tr; selw.style.transform = tr; stickw.style.transform = tr;
   stage.style.setProperty('--inv', (1 / z).toFixed(4));
   updateSelStyle();
-  $('#zLbl').textContent = Math.round(z / ed.fitZ * 100) + '%';
-  requestFrame(true);
+  { const zl = Math.round(z / ed.fitZ * 100) + '%'; if (zl !== ed.zLbl) { ed.zLbl = zl; $('#zLbl').textContent = zl; } }
+  ed.viewDirty = true; requestFrame();
   clearTimeout(ed.settleT); ed.settleT = setTimeout(settle, 170);
 }
 function requestFrame(ink) { if (ink) ed.inkDirty = true; if (!ed.frameReq) ed.frameReq = requestAnimationFrame(frame); }
 function frame() {
   ed.frameReq = 0; if (!ed.note) return;
   updateVisible(false);
-  if (ed.inkDirty) { ed.inkDirty = false; redrawInk(); }
+  const t = now();
+  // önceki karede mürekkep çizildiyse bu kareye kadar geçen süre onun gerçek maliyetidir (GPU dahil)
+  if (ed.inkAt && ed.inkT0 && t - ed.inkT0 < 400) { const c = Math.max(ed.inkJs, t - ed.inkT0 - 9); ed.inkCost = ed.inkCost ? ed.inkCost * .6 + c * .4 : c; } ed.inkT0 = 0;
+  if (ed.inkDirty || (ed.viewDirty && !slideInk(t))) { ed.inkDirty = ed.viewDirty = false; redrawInk(); ed.inkT0 = t; ed.inkJs = now() - t; ed.inkAt = now(); }
   updatePager(); placeSelbar(); placeGrip(); placeAddEnd(); placeAiBar(); if (window.placeHandUi) placeHandUi(); if (window.placePageFixUi) placePageFixUi(); panSync();
   if (TS.sel) textSelDraw();
 }
-function settle() { if (ed.note) { updateVisible(true); savePos(); rememberShift(); } }
+/* Ağır sayfada kaydırma: mürekkep her karede yeniden çizilmez; hazır görüntü sayfayla birlikte kaydırılır,
+   aralıklarla ve kaydırma durunca keskin hâli çizilir. Hafif sayfada eskisi gibi her karede çizilir. */
+function slideInk(t) {
+  const b = ed.inkBase, v = ed.view; if (!b || (ed.inkCost || 0) < 8 || ed.sel || t - (ed.inkAt || 0) > clamp(ed.inkCost * 5, 60, 320)) return false;
+  const k = v.z / b.z; if (k < .5 || k > 2) return false;
+  const tr = `translate(${v.tx - b.tx * k}px,${v.ty - b.ty * k}px) scale(${k})`;
+  hlc.style.transform = inkc.style.transform = tr; ed.slid = true; return true;
+}
+function settle() { if (ed.note) { if (ed.slid || ed.viewDirty) requestFrame(true); updateVisible(true); savePos(); rememberShift(); } }
 function rememberShift() {
   if (shiftMode() === 'off' || !ed.W || !fitsAt(ed.view.z) || ed.touches.size) return;
   const s = +((ed.view.tx - ed.W / 2) / ed.W).toFixed(4);
@@ -137,6 +148,13 @@ async function runQueue() {
   while (rq.length) { rq.sort((a, b) => a.pri - b.pri); const t = rq.shift(); try { await t.fn(); } catch (e) { } }
   rqBusy = false;
 }
+/* aynı kâğıttaki sayfalar aynı görüntüyü kullanır (kaydırırken her sayfada binlerce çizgi yeniden çizilmesin) */
+const bgCache = new Map();
+function bgCanvas(meta, s, w, hh) {
+  const key = JSON.stringify([meta.bg, meta.w, meta.h, meta.paper || 0, meta.cover || 0, w, hh]); let c = bgCache.get(key);
+  if (!c) { c = document.createElement('canvas'); c.width = w; c.height = hh; drawBg(c.getContext('2d'), meta, s); bgCache.set(key, c); while (bgCache.size > 3) bgCache.delete(bgCache.keys().next().value); }
+  return c;
+}
 const pdfPageCache = new Map();
 function getPdfPage(i) { let p = pdfPageCache.get(i); if (!p) { p = ed.pdf.getPage(i); pdfPageCache.set(i, p); } return p; }
 function wantScale(pv) { return Math.min(ed.view.z * DPR(), Math.sqrt(MAXPX / (pv.meta.w * pv.meta.h))); }
@@ -156,7 +174,7 @@ function updateVisible(settled) {
           const vp = pg.getViewport({ scale: s }); c.width = Math.max(1, Math.floor(vp.width)); c.height = Math.max(1, Math.floor(vp.height));
           const ctx = c.getContext('2d', { alpha: false }); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
           await pg.render({ canvasContext: ctx, viewport: vp }).promise;
-        } else { c.width = Math.max(1, Math.round(pv.meta.w * s)); c.height = Math.max(1, Math.round(pv.meta.h * s)); drawBg(c.getContext('2d'), pv.meta, s); }
+        } else { c.width = Math.max(1, Math.round(pv.meta.w * s)); c.height = Math.max(1, Math.round(pv.meta.h * s)); c.getContext('2d').drawImage(bgCanvas(pv.meta, s, c.width, c.height), 0, 0); }
         if (tok !== pv.token) return;
         pv.pending = 0;
         if (pv.cv) pv.cv.replaceWith(c); else pv.el.prepend(c);
@@ -170,14 +188,17 @@ function updateVisible(settled) {
 function pageTransform(ctx, pv) { const d = DPR(), v = ed.view; ctx.setTransform(d * v.z, 0, 0, d * v.z, d * (v.tx + pv.x * v.z), d * (v.ty + pv.y * v.z)); }
 function clipPage(ctx, pv) { ctx.beginPath(); ctx.rect(0, 0, pv.meta.w, pv.meta.h); ctx.clip(); }
 function redrawInk() {
-  const v = ed.view;
+  const v = ed.view; ed.inkBase = { z: v.z, tx: v.tx, ty: v.ty };
+  if (ed.slid) { ed.slid = false; hlc.style.transform = inkc.style.transform = ''; }
   for (const c of [hlx, inkx]) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, hlc.width, hlc.height); }
+  let anyHl = false;
   for (const pv of ed.pvs) {
     const sy = v.ty + pv.y * v.z; if (sy > ed.H || sy + pv.meta.h * v.z < 0) continue;
     const A = ed.note.ann[pv.meta.id]; if (!A || !A.s.length) continue;
     const vx0 = -v.tx / v.z - pv.x, vy0 = -v.ty / v.z - pv.y, vx1 = vx0 + ed.W / v.z, vy1 = vy0 + ed.H / v.z;
     for (const c of [hlx, inkx]) { c.save(); pageTransform(c, pv); clipPage(c, pv); }
     for (const s of A.s) {
+      if (s.t === 'hl') anyHl = true;
       const ctx = s.t === 'hl' ? hlx : inkx; const m = ed.sel && ed.sel.ids.has(s) ? ed.sel.m : null;
       if (m) { ctx.save(); ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]); paintStroke(ctx, s); ctx.restore(); continue; }
       const b = strokeBB(s); if (b.x1 < vx0 || b.x0 > vx1 || b.y1 < vy0 || b.y0 > vy1) continue;
@@ -185,8 +206,9 @@ function redrawInk() {
     }
     hlx.restore(); inkx.restore();
   }
+  hlc.style.visibility = anyHl ? '' : 'hidden';   // boşken tam ekran karıştırma (multiply) maliyeti olmasın
 }
-function paintCommitted(pv, s) { const ctx = s.t === 'hl' ? hlx : inkx; ctx.save(); pageTransform(ctx, pv); clipPage(ctx, pv); paintStroke(ctx, s); ctx.restore(); }
+function paintCommitted(pv, s) { if (ed.slid) { requestFrame(true); return; } const ctx = s.t === 'hl' ? hlx : inkx; if (ctx === hlx) hlc.style.visibility = ''; ctx.save(); pageTransform(ctx, pv); clipPage(ctx, pv); paintStroke(ctx, s); ctx.restore(); }
 
 /* ---------- metin ve görsel katmanı ---------- */
 /* metin kutusunun en geniş hâli: düzenlenen sayfada sağ boşluk korunur (t.mw), yoksa sayfa kenarına kadar */
@@ -216,7 +238,7 @@ function changed(op) {
   const bump = pid => ed.pageVer.set(pid, (ed.pageVer.get(pid) || 0) + 1);
   if (op) { if (op.k === 'page') bump(op.pid); if (op.k === 'multi') op.ops.forEach(o => bump(o.pid)); }
   updateUndoBtns(); scheduleSave(); bumpNoteVer(ed.note);
-  if (ed.note.od) { ed.note.od.dirty = true; if (ed.note.od.state !== 'conflict' && ed.note.od.state !== 'readonly' && !syncRuns.get(ed.note)) renderStatus('pending'); if (S.od.auto) { clearTimeout(ed.syncT); ed.syncT = setTimeout(autoSync, ed.note.od.kind === 'saf' && ed.note.od.place === 'OneDrive' ? 30000 : 12000); } }
+  if (ed.note.od) { ed.note.od.dirty = true; if (ed.note.od.state !== 'conflict' && ed.note.od.state !== 'readonly' && !syncRuns.get(ed.note)) renderStatus('pending'); if (S.od.auto) planSync(); }
   else renderStatus('local');
 }
 function applyOp(op, side) {
@@ -230,7 +252,7 @@ function updateUndoBtns() { $('#undoBtn').disabled = !ed.undo.length; $('#redoBt
 function finishAll() { finishText(); finishSticky(); clearSel(); }
 
 /* ---------- kaydetme ve OneDrive eşitleme ---------- */
-function scheduleSave() { clearTimeout(ed.saveT); ed.saveT = setTimeout(() => saveNote(), 900); }
+function scheduleSave() { clearTimeout(ed.saveT); ed.saveT = setTimeout(() => { if (ed.live || ed.erase) scheduleSave(); else saveNote(); }, 900); }
 async function saveNote(withThumb) {
   clearTimeout(ed.saveT); if (!ed.note) return;
   const n = ed.note; n.updated = Date.now();
@@ -238,10 +260,18 @@ async function saveNote(withThumb) {
   if (withThumb) { try { const c = await renderThumb(n.pages[0], n.ann[n.pages[0].id], ed.pdf, 240); thumb = c.toDataURL('image/jpeg', .82); } catch (e) { } }
   await persistNoteRecord(n, thumb);
 }
+/* Drive'a kaydetme zamanı: yazmayı bırakınca kısa süre sonra; hiç ara verilmese de en geç birkaç dakikada bir
+   (hazırlık arkada yapıldığı için yazmayı bölmez). Eskiden her çizgi süreyi baştan başlatıyordu; uzun uzun yazınca hiç kaydedilmiyordu. */
+function planSync() {
+  const od = ed.note.od, slow = od.kind === 'saf' && od.place === 'OneDrive', t = Date.now();
+  if (!ed.dirtyAt || ed.dirtyNote !== ed.note) { ed.dirtyAt = t; ed.dirtyNote = ed.note; }
+  clearTimeout(ed.syncT); ed.syncT = setTimeout(autoSync, clamp(ed.dirtyAt + (slow ? 150000 : 60000) - t, 1200, slow ? 25000 : 10000));
+}
 async function autoSync() {
   if (!ed.note || !ed.note.od || !ed.note.od.dirty || ed.note.od.state === 'conflict' || ed.note.od.state === 'readonly' || ed.note.od.canWrite === false && ed.note.od.mode !== 'copy') { if (ed.note && ed.note.od && ed.note.od.canWrite === false) renderStatus('readonly'); return; }
-  if (ed.live || ed.editing || ed.ptrs.size) { clearTimeout(ed.syncT); ed.syncT = setTimeout(autoSync, 4000); return; }
-  await saveNote(); await syncNote(ed.note, ed.pdfBytes);
+  if (ed.live || ed.erase || ed.ptrs.size) { clearTimeout(ed.syncT); ed.syncT = setTimeout(autoSync, 900); return; }   // kalem kâğıttan kalkınca
+  if (ed.editing) { clearTimeout(ed.syncT); ed.syncT = setTimeout(autoSync, 4000); return; }
+  ed.dirtyAt = 0; await saveNote(); if (ed.note) await syncNote(ed.note, ed.pdfBytes);
 }
 async function syncNow() {
   if (!ed.note) return; finishAll();
@@ -303,9 +333,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
    Not açma / kapama
    ========================================================= */
 async function openNote(id) {
-  const running = syncById.get(id);
-  if (running) { const pr = progress('Önceki OneDrive kaydı bitiriliyor…'); try { await running; } catch (e) { } pr.done(); }
-  const note = await Store.get('notes', id); if (!note) { toast('Not bulunamadı.'); renderLibrary(); return; }
+  // Bu notun Drive kaydı arkada sürüyorsa beklenmez: aynı not nesnesiyle devam edilir (kayıt bitince durumu bu nesneye işlenir)
+  const note = syncObj.get(id) || await Store.get('notes', id); if (!note) { toast('Not bulunamadı.'); renderLibrary(); return; }
   note.ann = note.ann || {};
   let pdf = null, bytes = null;
   if (note.pages.some(p => p.k === 'pdf')) {
@@ -360,13 +389,13 @@ $('#titleIn').addEventListener('keydown', e => { if (e.key === 'Enter') e.target
 const TOOL_DEF = [['pen', 'Kalem (P)', IC.pen], ['hl', 'Fosforlu kalem (H)', IC.hl], ['eraser', 'Silgi (E)', IC.eraser], ['lasso', 'Kement seçimi (L)', IC.lasso], ['text', 'Metin (T)', IC.text]];
 /* Araç çubuğu öğeleri: kullanıcı sırasını ve görünürlüğünü değiştirebilir */
 const TB_ITEMS = {
-  pen: { name: 'Kalem', ic: IC.pen, tool: true }, hl: { name: 'Fosforlu kalem', ic: IC.hl, tool: true }, eraser: { name: 'Silgi', ic: IC.eraser, tool: true },
+  pen: { name: 'Kalem', ic: IC.pen, tool: true }, shape: { name: 'Şekil kalemi', ic: IC.shapepen, tool: true }, hl: { name: 'Fosforlu kalem', ic: IC.hl, tool: true }, eraser: { name: 'Silgi', ic: IC.eraser, tool: true },
   lasso: { name: 'Kement seçimi', ic: IC.lasso, tool: true }, text: { name: 'Metin', ic: IC.text, tool: true },
   image: { name: 'Görsel ekle', ic: IC.image }, capture: { name: 'Ekran görüntüsü', ic: IC.capture }, invert: { name: 'Renkleri ters çevir', ic: IC.moon },
   dict: { name: 'Sözlük (yapay zekâ)', ic: IC.spark }, split: { name: 'Yan yana belge', ic: IC.split },
   readonly: { name: 'Okuma modu', ic: IC.lock }, aisel: { name: 'Alanı çevrele (YZ)', ic: IC.aisel, tool: true }, pagefix: { name: 'Sayfayı düzelt (YZ)', ic: IC.fixText }, sticky: { name: 'Yapışkan not', ic: IC.sticky }, find: { name: 'Belgede ara', ic: IC.search }, pgrid: { name: 'Tüm sayfalar', ic: IC.gridI }
 };
-const TB_DEFAULT = { order: ['pen', 'hl', 'eraser', 'lasso', 'aisel', 'pagefix', 'text', 'sticky', 'image', 'capture', 'invert', 'dict', 'split', 'readonly', 'find', 'pgrid'], hidden: ['invert', 'dict', 'readonly', 'find', 'pgrid', 'pagefix'], colors: true, favs: true };
+const TB_DEFAULT = { order: ['pen', 'shape', 'hl', 'eraser', 'lasso', 'aisel', 'pagefix', 'text', 'sticky', 'image', 'capture', 'invert', 'dict', 'split', 'readonly', 'find', 'pgrid'], hidden: ['invert', 'dict', 'readonly', 'find', 'pgrid', 'pagefix'], colors: true, favs: true };
 /* telefonda araç çubuğu: kalem araçları yok, okuma ve not araçları */
 const PHONE_TOOLS = ['sticky', 'find', 'pgrid', 'dict', 'invert'];
 function tbCfg() {
@@ -387,8 +416,8 @@ function buildTools() {
     const b = h('button', { class: 'tool' + (id === 'capture' ? ' cap' : ''), type: 'button', 'aria-label': it.name, title: it.name, 'data-item': id }, icon(it.ic));
     if (it.tool) {
       b.dataset.tool = id; b.append(h('span', { class: 'caret' }));
-      if (id === 'pen' || id === 'hl' || id === 'text') b.append(h('span', { class: 'tip' }));
-      b.addEventListener('click', () => { if (ed.tool === id) openToolPop(id, b); else setTool(id); });
+      if (['pen', 'shape', 'hl', 'text'].includes(id)) b.append(h('span', { class: 'tip' }));
+      b.addEventListener('click', () => toolTap(id, b));
     } else b.addEventListener('click', () => toolbarAction(id, b));
     pill.append(b);
   }
@@ -397,6 +426,15 @@ function buildTools() {
   if (cfg.favs && !PHONE) box.append(h('div', { class: 'favs', id: 'favs' }));
   refreshToolbar();
 }
+/* Şekil kalemi ayrı düğmedir ama bir kalem türüdür (araç 'pen', tür 'shape'): renk, kalınlık, favoriler, geri alma, PDF… hepsi aynı çalışır */
+const toolKey = () => ed.tool === 'pen' && S.pen.type === 'shape' ? 'shape' : ed.tool;
+const penOfTool = id => id === 'shape' ? 'shape' : S.pen.type !== 'shape' ? S.pen.type : (S.pen[S.pen.prev] && S.pen.prev !== 'shape' ? S.pen.prev : 'fountain');
+function toolTap(id, b) { if (toolKey() === id) openToolPop(id === 'shape' ? 'pen' : id, b); else pickTool(id); }
+function pickTool(id) {
+  if (id === 'pen' || id === 'shape') { const t = penOfTool(id); if (S.pen.type !== 'shape') S.pen.prev = S.pen.type; if (S.pen.type !== t) { S.pen.type = t; if (t === 'shape' && S.hand.style) S.hand.style = null; } setTool('pen'); }
+  else setTool(id);
+}
+window.toolKey = toolKey; window.pickTool = pickTool;
 function toolbarAction(id, b) {
   if (id === 'image') { finishAll(); $('#imgIn').click(); }
   else if (id === 'capture') captureStart();
@@ -453,7 +491,7 @@ function toolbarEditor() {
       const cv = h('canvas', { width: 44, height: 28, style: { width: '44px', height: '28px' } });
       wrap.append(h('div', { class: 'tbrow' }, cv, h('span', null, fv.name ? fv.name + ' · ' + (FONT_LABEL[fv.text && fv.text.font] || '') + ' ' + String(fv.text ? fv.text.size : '').replace('.', ',') + ' pt' : (PEN_NAMES[fv.type] || 'Kalem') + ' · ' + String(fv.size).replace('.', ',') + ' pt'),
         h('button', { class: 'btn small danger', type: 'button', onclick: () => { S.fav.splice(i, 1); saveSettings(); refreshToolbar(); render(); toast('Favori kaldırıldı', 1200); } }, icon(IC.trash), 'Kaldır')));
-      requestAnimationFrame(() => miniStroke(cv, fv.type, { size: Math.min(fv.size, fv.type === 'hl' ? 8 : 4), color: fv.color, o: fv.o }));
+      requestAnimationFrame(() => miniStroke(cv, fv.type, { size: Math.min(fv.size, fv.type === 'hl' ? 8 : 4), color: fv.color, o: fv.o, d: fv.d }));
     });
     wrap.append(h('button', { class: 'btn small', type: 'button', onclick: () => { S.toolbar = JSON.parse(JSON.stringify(TB_DEFAULT)); saveSettings(); buildTools(); render(); } }, 'Varsayılana dön'));
   };
@@ -463,8 +501,8 @@ function toolbarEditor() {
 function curColorTool() { return ed.tool === 'hl' ? S.hl : ed.tool === 'text' ? S.text : S.pen[S.pen.type]; }
 function refreshToolbar() {
   $$('.tool[data-tool]').forEach(b => {
-    const id = b.dataset.tool; b.classList.toggle('on', id === ed.tool); b.setAttribute('aria-pressed', id === ed.tool ? 'true' : 'false');
-    const tip = b.querySelector('.tip'); if (tip) tip.style.background = id === 'pen' ? S.pen[S.pen.type].color : id === 'hl' ? S.hl.color : S.text.color;
+    const id = b.dataset.tool, on = id === toolKey(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    const tip = b.querySelector('.tip'); if (tip) tip.style.background = id === 'pen' || id === 'shape' ? S.pen[penOfTool(id)].color : id === 'hl' ? S.hl.color : S.text.color;
   });
   const q = $('#quick'); if (q) {
     q.innerHTML = '';
@@ -494,7 +532,7 @@ function refreshToolbar() {
       fb.addEventListener('contextmenu', e => { e.preventDefault(); long = true; favMenu(fb, i); });
       fb.addEventListener('click', () => { if (!long) applyFav(fv); long = false; });
       f.append(fb);
-      requestAnimationFrame(() => miniStroke(cv, fv.type, { size: Math.min(fv.size, fv.type === 'hl' ? 8 : 4), color: fv.color, o: fv.o }));
+      requestAnimationFrame(() => miniStroke(cv, fv.type, { size: Math.min(fv.size, fv.type === 'hl' ? 8 : 4), color: fv.color, o: fv.o, d: fv.d }));
     });
   }
   fitEbar();
@@ -535,7 +573,7 @@ function setColor(c) {
 }
 function applyFav(fv) {
   if (fv.type === 'hl') { Object.assign(S.hl, { size: fv.size, color: fv.color, o: fv.o }); setTool('hl'); }
-  else { S.pen.type = fv.type; Object.assign(S.pen[fv.type], { size: fv.size, color: fv.color, o: fv.o }); setTool('pen'); }
+  else { if (fv.type === 'shape' && S.pen.type !== 'shape') S.pen.prev = S.pen.type; S.pen.type = fv.type; Object.assign(S.pen[fv.type], { size: fv.size, color: fv.color, o: fv.o }); if (fv.type === 'shape') S.pen.shape.d = fv.d || ''; setTool('pen'); }
   // Stilli favori: düzeltilen el yazısı ve Metin aracı bu yazı tipi ve boyutla yazar
   if (fv.text) { S.hand.style = { ...fv.text, name: fv.name || '', color: fv.color }; Object.assign(S.text, { font: fv.text.font, size: fv.text.size, color: fv.color, bold: (fv.text.wt || 400) >= 700, wt: fv.text.wt || 0 }); }
   else S.hand.style = null;
@@ -574,12 +612,12 @@ function penPanel(tool) {
     const ng = swatchGrid(c.color, isHl ? HL_PALETTE : PALETTE.slice(0, 9), col => { cfg().color = col; pushRecent(col); saveSettings(); drawPrev(); updateCursorStyle(); });
     if (wrap._sw) wrap._sw.replaceWith(ng); wrap._sw = ng;
   };
-  wrap.append(h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px' } }, h('h3', null, isHl ? 'Fosforlu kalem' : PEN_NAMES[S.pen.type]), h('small', null, 'S Pen basınç ve eğim')));
+  wrap.append(h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px' } }, h('h3', null, isHl ? 'Fosforlu kalem' : PEN_NAMES[S.pen.type]), h('small', { class: 'pcap' }, 'S Pen basınç ve eğim')));
   if (!isHl) {
     const types = h('div', { class: 'ptypes' });
     PEN_TYPES.forEach(pt => {
       const cv = h('canvas'); const b = h('button', { type: 'button', class: 'ptype' + (pt.id === S.pen.type ? ' on' : ''), 'aria-label': PEN_NAMES[pt.id], 'aria-pressed': pt.id === S.pen.type ? 'true' : 'false' }, cv, pt.name);
-      b.addEventListener('click', () => { S.pen.type = pt.id; saveSettings(); [...types.children].forEach(x => { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); }); b.classList.add('on'); b.setAttribute('aria-pressed', 'true'); wrap.querySelector('h3').textContent = PEN_NAMES[pt.id]; rebuildRows(); drawPrev(); updateCursorStyle(); });
+      b.addEventListener('click', () => { if (S.pen.type !== 'shape') S.pen.prev = S.pen.type; S.pen.type = pt.id; saveSettings(); [...types.children].forEach(x => { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); }); b.classList.add('on'); b.setAttribute('aria-pressed', 'true'); wrap.querySelector('h3').textContent = PEN_NAMES[pt.id]; rebuildRows(); buildFeel(); drawPrev(); updateCursorStyle(); });
       types.append(b); requestAnimationFrame(() => miniStroke(cv, pt.id, { ...S.pen[pt.id], color: getComputedStyle(document.body).getPropertyValue('--ink').trim() || '#1a2033' }));
     });
     wrap.append(types);
@@ -587,21 +625,36 @@ function penPanel(tool) {
   wrap.append(preview);
   rebuildRows();
   wrap.append(sizeRow, opRow, h('div', { class: 'lbl' }, 'Renk'), wrap._sw);
-  if (!isHl) {
-    wrap.append(h('hr', { class: 'sep' }), h('div', { class: 'lbl' }, 'S Pen hissi'),
-      rangeRow('pPress', 'Basınç duyarlılığı', 0, 100, 1, Math.round(S.feel.pressure * 100), v => '%' + Math.round(v), v => { S.feel.pressure = v / 100; saveSettings(); drawPrev(); }),
-      rangeRow('pStab', 'Titremeyi azalt', 0, 100, 1, Math.round(S.feel.stab * 100), v => v ? '%' + Math.round(v) : 'Kapalı', v => { S.feel.stab = v / 100; saveSettings(); }),
-      toggleRow('pTilt', 'Eğimle gölgelendirme', S.feel.tilt, v => { S.feel.tilt = v; saveSettings(); drawPrev(); }, 'Kurşun kalemi yatırınca çizgi genişler'));
-  }
-  wrap.append(toggleRow('pShape', 'Bekletince şekle dönüştür', S.feel.shape, v => { S.feel.shape = v; saveSettings(); }, 'Çizgi, daire, üçgen, dörtgen'));
-  if (!isHl) wrap.append(toggleRow('pScratch', 'Karalayarak sil', S.feel.scratch !== false, v => { S.feel.scratch = v; saveSettings(); }, 'Yazının üzerini zikzakla karalayınca silinir'));
+  const right = h('div', { class: 'col pcol2' });
+  // kaleme özel his ayarları (tür değişince yenilenir)
+  const feelBox = h('div', { class: 'col penfeel' }); right.append(feelBox);
+  const pct = v => '%' + Math.round(v), setF = (k, v) => { cfg()[k] = v / 100; saveSettings(); drawPrev(); };
+  const buildFeel = () => {
+    const t = type(), f = feelOf(t); feelBox.innerHTML = ''; { const c = wrap.querySelector('.pcap'); if (c) c.hidden = t === 'shape'; }
+    if (t === 'shape') feelBox.append(h('div', { class: 'lbl' }, 'Çizgi biçimi'),
+      segRow([['', 'Sürekli'], ['dash', 'Kesikli'], ['dot', 'Noktalı']], cfg().d || '', v => { cfg().d = v; saveSettings(); drawPrev(); }, 'Çizgi biçimi'),
+      h('p', { class: 'notice' }, 'Serbestçe çiz, kalemi kaldırınca düzelir: çizgi, köşeli çizgi, ok, daire, elips, üçgen, dörtgen, çokgen. Beklemek gerekmez. Şekle benzemeyen çizgi düzgün bir eğri olur.'));
+    else {
+      feelBox.append(h('div', { class: 'lbl' }, 'Yazı hissi · ' + PEN_NAMES[t]));
+      if (t === 'fountain') feelBox.append(rangeRow('pTip', 'Uç keskinliği', 0, 100, 1, f.tip * 100, pct, v => setF('tip', v)));
+      if (!isHl) feelBox.append(rangeRow('pPress', 'Basınç duyarlılığı', 0, 100, 1, f.pr * 100, pct, v => setF('pr', v)));
+      feelBox.append(rangeRow('pStab', 'Çizgi stabilizasyonu', 0, 100, 1, f.st * 100, v => v ? pct(v) : 'Kapalı', v => setF('st', v)), h('small', { class: 'hint' }, 'Yazarken titremeyi ve küçük kancaları temizler; harfin biçimi bozulmaz.'));
+      if (t === 'pencil') feelBox.append(toggleRow('pTilt', 'Eğimle gölgelendirme', S.feel.tilt, v => { S.feel.tilt = v; saveSettings(); drawPrev(); }, 'Kurşun kalemi yatırınca çizgi genişler'));
+      feelBox.append(toggleRow('pShape', 'Çiz ve tut', S.feel.shape, v => { S.feel.shape = v; saveSettings(); }, 'Çizip kalemi bekletince kusursuz şekle dönüşür'));
+    }
+    if (!isHl) feelBox.append(h('div', { class: 'lbl' }, 'Kalem hareketleri'),
+      toggleRow('pScratch', 'Silmek için karala', S.feel.scratch !== false, v => { S.feel.scratch = v; saveSettings(); buildFeel(); }, 'Yazının üzerini zikzakla karalayınca silinir'),
+      S.feel.scratch !== false ? toggleRow('pScrAll', 'Vurgulayıcıyı da sil', S.feel.scratchAll !== false, v => { S.feel.scratchAll = v; saveSettings(); }, 'Karalanan yerdeki fosforlu çizgiler de silinir') : null,
+      toggleRow('pCircle', 'Seçim için daire çiz', S.feel.circle !== false, v => { S.feel.circle = v; saveSettings(); }, 'Yazının etrafına çember çiz, kaldır, çizgisine basılı tut: içindekiler seçilir'));
+  };
+  buildFeel();
   const favRow = h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
-    h('button', { type: 'button', class: 'btn small', onclick: () => { const c = cfg(); S.fav = [{ type: type(), size: c.size, color: c.color, o: c.o }, ...S.fav.filter(f => !f.name).slice(0, 19), ...S.fav.filter(f => f.name)]; saveSettings(); refreshToolbar(); toast('Favori kalemlere eklendi', 1500); } }, icon(IC.star), 'Favorilere ekle'));
+    h('button', { type: 'button', class: 'btn small', onclick: () => { const c = cfg(); S.fav = [{ type: type(), size: c.size, color: c.color, o: c.o, ...(c.d ? { d: c.d } : {}) }, ...S.fav.filter(f => !f.name).slice(0, 19), ...S.fav.filter(f => f.name)]; saveSettings(); refreshToolbar(); toast('Favori kalemlere eklendi', 1500); } }, icon(IC.star), 'Favorilere ekle'));
   if (S.fav.length) { const clr = h('button', { type: 'button', class: 'btn small' }, 'Favorileri temizle'); clr.addEventListener('click', () => { S.fav = []; saveSettings(); refreshToolbar(); clr.remove(); }); favRow.append(clr); }
   wrap.append(favRow);
-  if (!isHl && window.handSettingsRows) wrap.append(handSettingsRows());
+  if (!isHl && window.handSettingsRows) right.append(handSettingsRows());
   drawPrev();
-  return wrap;
+  return h('div', { class: 'penp2' }, wrap, right);
 }
 function eraserPanel() {
   const clearBtn = h('button', { type: 'button', class: 'btn small danger' }, icon(IC.trash), 'Bu sayfayı temizle');
@@ -995,7 +1048,9 @@ stage.addEventListener('wheel', e => {
 /* ---------- çizim ---------- */
 function startDraw(e, pv, P, tool) {
   const type = tool === 'hl' ? 'hl' : S.pen.type; const cfg = penCfg(type);
-  ed.live = { pv, type, size: cfg.size, color: cfg.color, o: cfg.o, pts: [], raw: [], last: null, sm: null, pred: null, shape: null, holdT: 0, anchor: { x: e.clientX, y: e.clientY }, t0: now() };
+  const fl = feelOf(type);
+  ed.live = { pv, type, size: cfg.size, color: cfg.color, o: cfg.o, d: type === 'shape' ? cfg.d || '' : '', pts: [], raw: [], last: null, pred: null, shape: null, holdT: 0, anchor: { x: e.clientX, y: e.clientY }, t0: now(),
+    ink: new InkSmoother({ z: ed.view.z, st: fl.st, tip: fl.tip, size: cfg.size, taper: type === 'brush' ? 'brush' : '' }) };
   livec.style.mixBlendMode = type === 'hl' ? 'multiply' : 'normal';
   const st = { g: 'draw', live: ed.live };
   ed.ptrs.set(e.pointerId, st);
@@ -1003,7 +1058,9 @@ function startDraw(e, pv, P, tool) {
   addInputs(e, st); armHold(st);
   if (window.handPenDown) handPenDown();
   // Metin kutusuna ya da görsele kalemle basılı tutmak: seç ve sürükleyerek taşı (kulplarla büyüt/küçült)
-  const hit = type !== 'hl' ? hitObjAt(pv, P) : null;
+  const loop = circleHit(pv, P);   // az önce çizilen çembere basılı tutma: içindekileri seç
+  if (loop) st.lpT = setTimeout(() => { const L = st.live; if (ed.live !== L || st.g !== 'draw') return; let ext = 0; for (const q of L.raw) ext = Math.max(ext, Math.hypot(q.x - P.x, q.y - P.y)); if (ext * ed.view.z > 9) return; clearTimeout(L.holdT); ed.live = null; renderLive(); if (circleSelect(pv, loop)) { st.g = 'selmove'; st.P0 = L.raw.length ? L.raw[L.raw.length - 1] : P; st.m0 = ed.sel.m.slice(); } else st.g = 'ignore'; }, 430);
+  const hit = type !== 'hl' && !loop ? hitObjAt(pv, P) : null;
   if (hit) st.lpT = setTimeout(() => {
     const L = st.live; if (ed.live !== L || st.g !== 'draw') return;
     let ext = 0; for (const q of L.raw) ext = Math.max(ext, Math.hypot(q.x - P.x, q.y - P.y));
@@ -1029,28 +1086,21 @@ function selectObj(pv, hit) {
 function addInputs(e, st) {
   const L = st.live; if (!L || L !== ed.live) return;
   if (L.shape) { if (L.shape.kind === 'line') { L.shape.pts[1] = local(L.pv, toWorld(e.clientX, e.clientY)); setShapePts(L); renderLive(); } return; }
-  for (const ev of eventsOf(e)) {
-    const P = local(L.pv, toWorld(ev.clientX, ev.clientY));
-    if (!L.sm) L.sm = { x: P.x, y: P.y };
-    else { const a = 1 - S.feel.stab * .82; L.sm.x += (P.x - L.sm.x) * a; L.sm.y += (P.y - L.sm.y) * a; }
-    pushPoint(L, L.sm.x, L.sm.y, pressureOf(ev), tiltOf(ev), ev.timeStamp || now());
-  }
-  L.pred = null;
-  try { if (e.getPredictedEvents && S.feel.stab < .3) { const pe = e.getPredictedEvents(); if (pe && pe.length && L.last) { const q = local(L.pv, toWorld(pe[pe.length - 1].clientX, pe[pe.length - 1].clientY)); L.pred = [q.x, q.y, L.last.w]; } } } catch (er) { }
+  for (const ev of eventsOf(e)) { const P = local(L.pv, toWorld(ev.clientX, ev.clientY)); pushPoint(L, P.x, P.y, pressureOf(ev), tiltOf(ev), ev.timeStamp || now()); }
+  L.pts = L.ink.points(); L.pred = null;
+  // tarayıcının tahmin ettiği bir sonraki nokta: mürekkep kalem ucuna yetişsin (yalnız görüntü, kayda girmez)
+  try { if (e.getPredictedEvents) { const pe = e.getPredictedEvents(); if (pe && pe.length && L.last) { const q = local(L.pv, toWorld(pe[pe.length - 1].clientX, pe[pe.length - 1].clientY)), d = Math.hypot(q.x - L.last.x, q.y - L.last.y) * ed.view.z; if (d > .5 && d < 16) L.pred = [q.x, q.y, L.last.w]; } } } catch (er) { }
   renderLive();
 }
+/* ham nokta → kalınlık; düzgünleştirme stroke.js (InkSmoother) içinde */
 function pushPoint(L, x, y, p, tilt, t) {
-  const last = L.last; const z = ed.view.z;
-  L.raw.push({ x, y });
-  if (last && Math.hypot(x - last.x, y - last.y) < Math.max(.3 / z, (last.w || 1) * .18)) return;
-  const dir = last ? Math.atan2(y - last.y, x - last.x) : null;
-  const speed = last ? Math.hypot(x - last.x, y - last.y) / Math.max(1, t - last.t) : 0;
+  const last = L.last, z = ed.view.z;
+  if (last && Math.hypot(x - last.x, y - last.y) < .25 / z) { last.hold = (last.hold || 0) + 1; return; }
+  const dir = last ? Math.atan2(y - last.y, x - last.x) : null, dist = last ? Math.hypot(x - last.x, y - last.y) : 0;
+  const speed = last ? dist / Math.max(1, t - last.t) : 0;
   let w = penWidth(L.type, L.size, p, tilt, dir, speed);
-  if (last) w = last.w + (w - last.w) * .45;
-  const n = L.pts.length / 3;
-  if (L.type === 'brush' && n < 6) w *= .35 + .65 * n / 6;
-  if (last) { const d = Math.hypot(x - last.x, y - last.y), steps = Math.floor(d / 3); for (let i = 1; i < steps; i++) { const f = i / steps; L.pts.push(last.x + (x - last.x) * f, last.y + (y - last.y) * f, last.w + (w - last.w) * f); } }
-  L.pts.push(x, y, w); L.last = { x, y, w, t };
+  if (last) w = last.w + (w - last.w) * Math.min(.6, .2 + dist * z * .06);
+  L.raw.push({ x, y, w }); L.ink.add(x, y, w); L.last = { x, y, w, t };
 }
 function moveDraw(e, st) {
   const L = st.live; if (!L) return;
@@ -1059,10 +1109,10 @@ function moveDraw(e, st) {
 }
 function armHold(st) {
   const L = st.live; clearTimeout(L.holdT);
-  if (!S.feel.shape || L.shape) return;
+  if (!S.feel.shape || L.shape || L.type === 'shape') return;   // şekil kalemi zaten kalem kalkınca düzeltir
   L.holdT = setTimeout(() => {
     if (ed.live !== L || L.shape) return;
-    const sh = recognize(L.raw.filter((q, i) => i % 2 === 0 || i === L.raw.length - 1)); if (!sh) return;
+    const sh = recognizeShape(L.raw, ed.view.z); if (!sh) return;
     const ws = []; for (let i = 2; i < L.pts.length; i += 3) ws.push(L.pts[i]); ws.sort((a, b) => a - b);
     L.shapeW = ws[ws.length >> 1] || L.size; L.shape = sh; setShapePts(L); renderLive();
     try { navigator.vibrate && navigator.vibrate(8); } catch (e) { }
@@ -1075,7 +1125,7 @@ function renderLive() {
   if (L && L.pts.length) {
     c.save(); pageTransform(c, L.pv); clipPage(c, L.pv);
     const arr = L.pred ? L.pts.concat(L.pred) : L.pts;
-    paintStroke(c, { t: L.type, c: L.color, o: L.o }, buildPath(arr, arr.length / 3));
+    if (L.type === 'shape' || L.shape) paintStroke(c, { t: L.type, c: L.color, o: L.o, d: L.d, p: arr }); else paintStroke(c, { t: L.type, c: L.color, o: L.o }, buildPath(arr, arr.length / 3));
     c.restore();
   }
   const S2 = ed.lasso;
@@ -1098,15 +1148,52 @@ function endDraw(st, cancel) {
   if (ed.live !== L) return;
   ed.live = null;
   if (cancel || !L.pts.length) { renderLive(); return; }
-  if (!L.shape && L.raw.length) { const r = L.raw[L.raw.length - 1]; if (Math.hypot(r.x - L.last.x, r.y - L.last.y) > .2) L.pts.push(r.x, r.y, L.last.w); }
-  if (!L.shape && L.type === 'brush') { const n = L.pts.length / 3, k = Math.min(5, n - 1); for (let i = 0; i < k; i++) L.pts[(n - 1 - i) * 3 + 2] *= .4 + .6 * i / k; }
-  const s = { id: uid(), t: L.type, c: L.color, o: L.o, p: new Float32Array(L.pts) };
+  const pen = L.type === 'shape';
+  let pts = L.shape ? L.pts : L.ink.finish();
   // Karalayarak sil: yazının üzerini zikzakla karalayınca altındaki yazı silinir, karalama çizilmez
-  if (!L.shape && L.type !== 'hl' && S.feel.scratch !== false && scratchErase(L.pv, s)) { renderLive(); return; }
+  if (!L.shape && L.type !== 'hl' && S.feel.scratch !== false && scratchErase(L.pv, { id: uid(), t: 'ballpoint', c: L.color, o: 1, p: new Float32Array(pts) })) { renderLive(); return; }
+  // Şekil kalemi: kalem kalkar kalkmaz düzelir (beklemek gerekmez)
+  let made = !!L.shape;
+  if (pen && !L.shape) {
+    const sh = recognizeShape(L.raw, ed.view.z), q = sh ? shapeOutline(sh) : L.ink.len > 10 / ed.view.z ? smoothCurve(L.raw, ed.view.z, L.size) : null;
+    if (q) { pts = []; for (const v of q) pts.push(v.x, v.y, L.size); } made = !!sh;
+  }
+  const s = { id: uid(), t: pen ? 'ballpoint' : L.type, c: L.color, o: L.o, p: new Float32Array(pts) };
+  if (L.d) s.d = L.d; if (pen || made) s.sh = 1;
   const pid = L.pv.meta.id, b = snap(pid); ann(pid).s.push(s);
   pushOp({ k: 'page', pid, b, a: snap(pid) });
   paintCommitted(L.pv, s); renderLive();
-  if (!L.shape && window.handAfterStroke) handAfterStroke(L.pv, s, L.t0, now());
+  noteLoop(L.pv, s);
+  if (!made && !pen && window.handAfterStroke) handAfterStroke(L.pv, s, L.t0, now());
+}
+
+/* ---------- seçim için daire çiz ----------
+   Yazının etrafına kalemle kapalı bir çember çiz, kaldır, sonra çizgisine basılı tut: çember kaybolur, içindekiler seçilir. */
+let lastLoop = null;
+function noteLoop(pv, s) {
+  lastLoop = null; if (S.feel.circle === false || s.t === 'hl') return;
+  const p = s.p, n = p.length / 3, bb = strokeBB(s), diag = Math.hypot(bb.x1 - bb.x0, bb.y1 - bb.y0); if (n < 12 || diag * ed.view.z < 34) return;
+  let m = 1e9; const e = Math.max(1, Math.floor(n * .25)); for (let i = 0; i < e; i += 2) for (let j = n - 1; j > n - 1 - e; j -= 2) m = Math.min(m, Math.hypot(p[3 * i] - p[3 * j], p[3 * i + 1] - p[3 * j + 1]));
+  if (m > diag * .2) return;
+  const poly = []; for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 90))) poly.push({ x: p[3 * i], y: p[3 * i + 1] });
+  lastLoop = { pv, s, poly, at: Date.now() };
+}
+function circleHit(pv, P) {
+  const l = lastLoop; if (!l || l.pv !== pv || Date.now() - l.at > 12000 || !ann(pv.meta.id).s.includes(l.s)) return null;
+  const p = l.s.p, r = 11 / ed.view.z; for (let i = 0; i < p.length; i += 3) if (Math.abs(p[i] - P.x) < r && Math.hypot(p[i] - P.x, p[i + 1] - P.y) < r) return l; return null;
+}
+function insidePoly(A, poly, skip) {
+  const ids = new Set(), tids = new Set(), iids = new Set();
+  for (const s of A.s) { if (s === skip) continue; const p = s.p, n = p.length / 3, step = Math.max(1, Math.floor(n / 40)); let inside = 0, tot = 0; for (let i = 0; i < n; i += step) { tot++; if (pip(p[3 * i], p[3 * i + 1], poly)) inside++; } if (inside / tot >= .6) ids.add(s); }
+  for (const t of A.t) if (pip(t.x + (t.w || 20) / 2, t.y + (t.h || 20) / 2, poly)) tids.add(t);
+  for (const im of A.i) if (pip(im.x + im.w / 2, im.y + im.h / 2, poly)) iids.add(im);
+  return { ids, tids, iids, n: ids.size + tids.size + iids.size };
+}
+function circleSelect(pv, l) {
+  lastLoop = null; const pid = pv.meta.id, A = ann(pid), got = insidePoly(A, l.poly, l.s); if (!got.n) return false;
+  const b = snap(pid); A.s = A.s.filter(x => x !== l.s); pushOp({ k: 'page', pid, b, a: snap(pid) });
+  setSel(pv, got.ids, got.tids, got.iids); try { navigator.vibrate && navigator.vibrate(12); } catch (e) { }
+  return true;
 }
 
 /* ---------- karalayarak silme ----------
@@ -1150,7 +1237,7 @@ function scratchErase(pv, s) {
   const A = ann(pv.meta.id), dead = new Set(), deadT = new Set();
   const cover = (x0, y0, x1, y1) => { const ox = Math.max(0, Math.min(x1, sb.x1) - Math.max(x0, sb.x0)), oy = Math.max(0, Math.min(y1, sb.y1) - Math.max(y0, sb.y0)); return ox * oy / Math.max(1e-6, (x1 - x0) * (y1 - y0)); };
   for (const o of A.s) {
-    if (o.t === 'hl') continue;
+    if (o.t === 'hl' && S.feel.scratchAll === false) continue;
     const b = strokeBB(o); if (b.x1 < sb.x0 || b.x0 > sb.x1 || b.y1 < sb.y0 || b.y0 > sb.y1) continue;
     const q = o.p, m = q.length / 3, step = Math.max(1, Math.floor(m / 30)); let ins = 0, tot = 0;
     for (let i = 0; i < m; i += step) { tot++; if (pip(q[3 * i], q[3 * i + 1], poly)) ins++; }
@@ -1199,7 +1286,7 @@ function eraseSeg(pv, ax, ay, bx, by) {
     for (let i = 0; i <= n; i++) {
       const keep = i < n && !hit[i];
       if (keep && i0 < 0) i0 = i;
-      if (!keep && i0 >= 0) { if (i - i0 >= 2) out.push({ id: uid(), t: s.t, c: s.c, o: s.o, p: p.slice(3 * i0, 3 * i) }); i0 = -1; }
+      if (!keep && i0 >= 0) { if (i - i0 >= 2) out.push({ ...s, id: uid(), p: p.slice(3 * i0, 3 * i) }); i0 = -1; }
     }
   }
   // metin kutuları (düzeltilmiş el yazısı dahil): silgi değerse kutu tümüyle silinir
@@ -1249,10 +1336,7 @@ function endLasso() {
   let poly = S2.pts;
   if (S2.rect) { const a = S2.pts[0], b = S2.pts[S2.pts.length - 1]; const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y); poly = [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }]; }
   if (poly.length < 3) return;
-  const ids = new Set(), tids = new Set(), iids = new Set();
-  for (const s of A.s) { const p = s.p, n = p.length / 3, step = Math.max(1, Math.floor(n / 40)); let inside = 0, tot = 0; for (let i = 0; i < n; i += step) { tot++; if (pip(p[3 * i], p[3 * i + 1], poly)) inside++; } if (inside / tot >= .6) ids.add(s); }
-  for (const t of A.t) if (pip(t.x + (t.w || 20) / 2, t.y + (t.h || 20) / 2, poly)) tids.add(t);
-  for (const im of A.i) if (pip(im.x + im.w / 2, im.y + im.h / 2, poly)) iids.add(im);
+  const { ids, tids, iids } = insidePoly(A, poly);
   if (!ids.size && !tids.size && !iids.size) { toast('Seçim alanında içerik yok', 1200); return; }
   setSel(S2.pv, ids, tids, iids);
 }
@@ -1430,8 +1514,8 @@ addEventListener('keydown', e => {
   if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); S.panelTab = 'find'; setPanel(true); return; }
   if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); if (ed.note.od) syncNow(); else saveNote(true).then(() => toast(DV.A + ' kaydedildi', 1200)); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && ed.sel) { $('#sDel').click(); return; }
-  const map = { p: 'pen', h: 'hl', e: 'eraser', l: 'lasso', t: 'text' }; const k = e.key.toLowerCase();
-  if (!mod && map[k]) { setTool(map[k]); return; }
+  const map = { p: 'pen', d: 'shape', h: 'hl', e: 'eraser', l: 'lasso', t: 'text' }; const k = e.key.toLowerCase();
+  if (!mod && map[k]) { pickTool(map[k]); return; }
   if (!mod && k === 's') { captureStart(); return; }
   if (e.key === 'PageDown' || e.key === 'ArrowDown') setView(ed.view.z, ed.view.tx, ed.view.ty - (e.key === 'PageDown' ? ed.H * .85 : 60));
   if (e.key === 'PageUp' || e.key === 'ArrowUp') setView(ed.view.z, ed.view.tx, ed.view.ty + (e.key === 'PageUp' ? ed.H * .85 : 60));
@@ -1550,7 +1634,7 @@ window.__penButton = on => {
   if (!on || S.prefs.side !== 'eraser' || !ed.note) return;
   for (const [id, st] of ed.ptrs) {
     if (st.g !== 'draw' || !st.live || st.live !== ed.live) continue;
-    const L = st.live, last = L.last || L.sm;
+    const L = st.live, last = L.last;
     endDraw(st, now() - L.t0 < 400);           // yeni başlamış çizgiyi at, uzun çizgiyi koru
     if (last) { ed.erase = { pages: new Map(), last: { pv: L.pv, x: last.x, y: last.y } }; ed.ptrs.set(id, { g: 'erase' }); }
     else ed.ptrs.delete(id);

@@ -80,7 +80,7 @@ function favIsCurrent(fv) {
   if (fv.name) return false;
   const t = fv.type === 'hl' ? S.hl : S.pen[fv.type]; if (!t) return false;
   const tool = fv.type === 'hl' ? 'hl' : 'pen';
-  return ed.tool === tool && (fv.type === 'hl' || S.pen.type === fv.type) && (t.color || '').toLowerCase() === (fv.color || '').toLowerCase() && Math.abs((t.size || 0) - (fv.size || 0)) < .01 && !S.hand.style;
+  return ed.tool === tool && (fv.type === 'hl' || S.pen.type === fv.type) && (t.color || '').toLowerCase() === (fv.color || '').toLowerCase() && Math.abs((t.size || 0) - (fv.size || 0)) < .01 && (fv.type !== 'shape' || (t.d || '') === (fv.d || '')) && !S.hand.style;
 }
 function renderDockFavs(box) {
   box.innerHTML = '';
@@ -101,7 +101,7 @@ function renderDockFavs(box) {
     b.addEventListener('contextmenu', e => { e.preventDefault(); long = true; favMenu(b, i); });
     b.addEventListener('click', () => { if (!long) applyFav(fv); long = false; });
     box.append(b);
-    requestAnimationFrame(() => miniStroke(cv, fv.type, { size: Math.min(fv.size, fv.type === 'hl' ? 8 : 4), color: fv.color, o: fv.o }));
+    requestAnimationFrame(() => miniStroke(cv, fv.type, { size: Math.min(fv.size, fv.type === 'hl' ? 8 : 4), color: fv.color, o: fv.o, d: fv.d }));
   }
 }
 { const rt = refreshToolbar; refreshToolbar = function (...a) { const r = rt.apply(this, a); $$('#ui .edock .dfavs').forEach(renderDockFavs); return r; }; }
@@ -111,8 +111,8 @@ function dockBtn(id) {
   const b = h('button', { class: 'tool', type: 'button', 'aria-label': it.name, title: it.name + ' (basılı tut: yerini değiştir)', 'data-item': id, 'data-dock': '1' }, icon(it.ic));
   if (it.tool) {
     b.dataset.tool = id; b.append(h('span', { class: 'caret' }));
-    if (id === 'pen' || id === 'hl' || id === 'text') b.append(h('span', { class: 'tip' }));
-    b.addEventListener('click', () => { if (ed.tool === id) openToolPop(id, b); else setTool(id); });
+    if (['pen', 'shape', 'hl', 'text'].includes(id)) b.append(h('span', { class: 'tip' }));
+    b.addEventListener('click', () => toolTap(id, b));
   } else if (id === 'undo') b.addEventListener('click', () => undo());
   else if (id === 'redo') b.addEventListener('click', () => redo());
   else b.addEventListener('click', () => toolbarAction(id, b));
