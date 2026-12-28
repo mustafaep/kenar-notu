@@ -19,7 +19,7 @@ const gNoThink = new Set();
 /* model: bu istek için ayardaki model yerine (ör. el yazısı); think: Gemini düşünme düzeyi (varsayılan 'minimal') */
 async function aiStream({ system, messages, maxTokens = 1200, onText, signal, tag, model, think }) {
   const c = aiCfg();
-  if (!aiReady(c)) throw Object.assign(new Error(aiName(c) + ' API anahtarı girilmedi.'), { code: 'nokey' });
+  if (!aiReady(c)) throw Object.assign(new Error('Yapay zekâ henüz bağlı değil. ' + aiName(c) + ' anahtarını girince burası çalışır.'), { code: 'nokey' });
   if (!navigator.onLine) throw Object.assign(new Error('İnternet bağlantısı yok.'), { code: 'offline' });
   return c.provider === 'gemini' ? geminiStream(c, { system, messages, maxTokens, onText, signal, tag, model, think }) : claudeStream(c, { system, messages, maxTokens, onText, signal, tag, model });
 }
@@ -240,7 +240,7 @@ function openDict(word, context, place, mode = 'auto', image = null) {
       history.pop();
       if (e.name === 'AbortError') return;
       ans.innerHTML = '';
-      ans.append(h('span', { class: 'err' }, e.message || String(e)));
+      ans.append(h('span', { class: e.code === 'nokey' ? 'notice' : 'err' }, e.message || String(e)));
       if (e.code === 'nokey' || e.status === 401 || e.status === 403 || e.status === 404 || /kredi/.test(e.message || '')) ans.append(h('div', { style: { marginTop: '10px' } }, h('button', { class: 'btn small primary', type: 'button', onclick: () => aiSettingsModal(() => { ans.remove(); sub.textContent = aiName() + ' · ' + aiModel(); if (word) run(true); }) }, 'Yapay zekâyı bağla')));
     } finally { sendBtn.disabled = false; }
   }

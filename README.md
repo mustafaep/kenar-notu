@@ -52,8 +52,10 @@ aynı APK telefonda kalemsiz bir okuma ve not görünümüyle açılıyor.
 - **Yazarken düzeltme:** çizgi stabilizasyonu titremeyi ve küçük kancaları temizler, harf biçimini korur. Uç keskinliği,
   basınç duyarlılığı ve stabilizasyon her kalem için ayrı ayarlanır.
 - **Şekil kalemi:** serbest çizgi, kalem kalkınca çizgi, ok, elips, üçgen, dörtgen ya da çokgen olur; sürekli, kesikli, noktalı.
-- **Kalem hareketleri:** çiz ve tut, silmek için karala, seçim için daire çiz.
-- Yan tuşla geçici silgi, havada imleç.
+- **Kalem hareketleri:** çiz ve tut, silmek için karala (yalnız yazının üstünden sık geçince; normal yazı silinmez), seçim için
+  daire çiz.
+- **Favori kalemler:** çubukta ucu yukarı bakan kalem tepsisi; her favori kalemin bütün ayarını taşır, sürükleyerek sıralanır.
+- Yan tuşla geçici silgi (tuş kalem değdiği an okunur), havada imleç.
 - **Kenardaki geri hareketine karşı koruma:** kalemin hizasındaki kenar şeridi Android'in geri hareketinden muaf;
   yazarken gelen geri yok sayılır, notu kapatan geri iki kez istenir.
 - **Avuç koruması:** avuç kalemden önce değip sayfayı kaydırırsa, kalem yaklaşınca kayma geri alınır; Android'in
@@ -179,6 +181,7 @@ js/                  Uygulama kodu
   util.js            Ayarlar, simgeler, ortak bileşenler
   ink.js             Kalem dinamiği, çizim, metin kutuları
   stroke.js          Yazarken düzeltme (stabilizasyon) ve şekil tanıma
+  favpens.js         Favori kalemler ve araç çubuğu ayarları
   editor.js          Düzenleyici: araçlar, seçim, silgi, karalayarak silme
   pages.js           Sayfa paneli, tüm sayfalar, arama
   pdfio.js           PDF okuma ve notlu PDF üretme (pdf-lib, qpdf)

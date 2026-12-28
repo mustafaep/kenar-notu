@@ -534,6 +534,10 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean hasPenButton() { return penButton; }
 
+        /** S Pen: 1 tuş basılı · 2 kalem ekranda · 4 son temas tuşla · 8 son temas silgi ucuyla (trackPen) */
+        @JavascriptInterface
+        public int penState() { return penBits; }
+
         @JavascriptInterface
         public void treePick() {
             runOnUiThread(new Runnable() {
@@ -963,12 +967,38 @@ public class MainActivity extends Activity {
         web.setSystemGestureExclusionRects(Arrays.asList(new Rect(0, top, ew, top + band), new Rect(W - ew, top, W, top + band)));
     }
 
+    /* S Pen yan tuşu. WebView tuşu sayfaya iletmez: temasta hiç, havada ise sol tuş gibi. Tuşu evaluateJavascript ile
+       bildirmek de yetmez: haber, kalemin değdiği andan sonra varır ve önce mürekkep başlar. Bu yüzden son temasın
+       tuşla başlayıp başlamadığı burada tutulur; sayfa kalem değince penState() ile beklemeden sorar.
+       Bitler: 1 tuş şu an basılı · 2 kalem ekranda · 4 son temas tuşla başladı · 8 son temas silgi ucuyla başladı
+       Eski One UI (Android 13 ve öncesi) tuşlu dokunuşu 211-214 numaralı kendi eylemleriyle bildirir. */
+    volatile int penBits = 0;
+    long penBtnAt = -10000;
+    static final int PEN_BTNS = MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_STYLUS_SECONDARY | MotionEvent.BUTTON_SECONDARY;
     void trackPen(MotionEvent e) {
-        int tool = e.getToolType(0);
-        if (tool != MotionEvent.TOOL_TYPE_STYLUS && tool != MotionEvent.TOOL_TYPE_ERASER) return;
-        guardEdges(e.getY());
-        boolean pressed = tool == MotionEvent.TOOL_TYPE_ERASER
-                || (e.getButtonState() & (MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_SECONDARY)) != 0;
+        int idx = -1;
+        for (int k = 0; k < e.getPointerCount(); k++) {
+            int tt = e.getToolType(k);
+            if (tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER) { idx = k; break; }
+        }
+        if (idx < 0) return;
+        guardEdges(e.getY(idx));
+        int a = e.getActionMasked();
+        long t = e.getEventTime();
+        boolean samsung = a >= 211 && a <= 214;
+        boolean tip = e.getToolType(idx) == MotionEvent.TOOL_TYPE_ERASER;
+        boolean btn = samsung || (e.getButtonState() & PEN_BTNS) != 0;
+        boolean down = a == MotionEvent.ACTION_DOWN || a == 211 || (a == MotionEvent.ACTION_POINTER_DOWN && e.getActionIndex() == idx);
+        boolean up = a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL || a == 212 || a == 214 || (a == MotionEvent.ACTION_POINTER_UP && e.getActionIndex() == idx);
+        boolean hover = a == MotionEvent.ACTION_HOVER_ENTER || a == MotionEvent.ACTION_HOVER_MOVE || a == MotionEvent.ACTION_HOVER_EXIT;
+        // tuş bilgisi kalem ekrana inerken bir iki olay boyunca düşebilir: kısa boşluklar yok sayılır
+        boolean held = btn || t - penBtnAt < 80;
+        if (btn) penBtnAt = t;
+        int b = penBits;
+        if (down) b = 2 | (held ? 4 : 0) | (tip ? 8 : 0);
+        else if (up || hover) b &= ~2;
+        boolean pressed = tip || (a == MotionEvent.ACTION_HOVER_ENTER || a == MotionEvent.ACTION_HOVER_MOVE ? held : btn);   // havadan çıkarken takılı kalmasın
+        penBits = pressed ? b | 1 : b & ~1;
         if (pressed != penButton) {
             penButton = pressed;
             if (web != null) web.evaluateJavascript("window.__penButton && window.__penButton(" + pressed + ")", null);

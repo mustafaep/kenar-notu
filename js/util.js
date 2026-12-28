@@ -62,6 +62,8 @@ const IC = {
   fileIn: '<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6"/><path d="M9.5 14.5L12 17l2.5-2.5"/>',
   blank: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3v18"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  sliders: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>',
+  grip6: '<g fill="currentColor" stroke="none"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></g>',
   minus: '<path d="M6 12h12"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   search: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
@@ -332,8 +334,14 @@ function menu(items) {
 function rangeRow(id, label, min, max, step, val, fmt, onInput) {
   const out = h('output', { for: id }, fmt(val));
   const inp = h('input', { type: 'range', id, min, max, step, value: val });
-  inp.addEventListener('input', () => { const v = parseFloat(inp.value); out.textContent = fmt(v); onInput(v); });
+  const fill = () => inp.style.setProperty('--p', (100 * (inp.value - min) / (max - min || 1)).toFixed(1) + '%'); fill();
+  inp.addEventListener('input', () => { const v = parseFloat(inp.value); out.textContent = fmt(v); fill(); onInput(v); });
   return h('div', { class: 'range' }, h('label', { for: id }, label), out, inp);
+}
+/* seçenekli satır: açıklama seçilene göre değişir ([değer, ad, açıklama]) */
+function sPick(label, opts, val, onChange) {
+  const d = h('small', { class: 'sdesc', 'aria-live': 'polite' }), say = v => { d.textContent = (opts.find(o => o[0] === v) || [])[2] || ''; }; say(val);
+  return h('div', { class: 'srow stack' }, h('div', { class: 'stext' }, h('b', null, label)), h('div', null, segRow(opts.map(o => [o[0], o[1]]), val, v => { say(v); onChange(v); }, label), d));
 }
 /* Ayarlar ekranı: gruplu kartlar */
 function sGroup(title, rows, foot) {

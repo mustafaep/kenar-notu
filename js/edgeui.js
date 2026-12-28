@@ -76,33 +76,15 @@ function dockFavs() {
   renderDockFavs(box);
   return box;
 }
-function favIsCurrent(fv) {
-  if (fv.name) return false;
-  const t = fv.type === 'hl' ? S.hl : S.pen[fv.type]; if (!t) return false;
-  const tool = fv.type === 'hl' ? 'hl' : 'pen';
-  return ed.tool === tool && (fv.type === 'hl' || S.pen.type === fv.type) && (t.color || '').toLowerCase() === (fv.color || '').toLowerCase() && Math.abs((t.size || 0) - (fv.size || 0)) < .01 && (fv.type !== 'shape' || (t.d || '') === (fv.d || '')) && !S.hand.style;
-}
 function renderDockFavs(box) {
-  box.innerHTML = '';
-  const pens = S.fav.map((fv, i) => [fv, i]).filter(([fv]) => !fv.name).slice(0, 8);
-  if (S.fav.some(x => x.name)) {
-    const st = S.hand.style, cur = st && S.fav.find(x => x.name === st.name);
-    const b = h('button', { class: 'tool dfav dstyle' + (cur ? ' on' : ''), type: 'button', 'aria-label': 'Kalem stili: ' + (cur ? cur.name : 'seç'), title: 'Kalem stilleri' + (cur ? ' · ' + cur.name : '') }, h('i', { class: 'dot', style: { background: cur ? cur.color : 'conic-gradient(#1f2f5c 0 25%,#1b6e3c 0 50%,#167a7a 0 75%,#6b3fa0 0)' } }));
-    b.addEventListener('click', () => openPop(b, stylePicker));
-    box.append(b);
+  let st = box._st; if (!st) { st = box._st = h('div', { class: 'dsty' }); box._tray = h('div', { class: 'dtray' }); box.append(st, box._tray); }
+  st.innerHTML = '';
+  if (tbCfg().styles) {
+    const cs = S.hand.style, cur = cs && S.fav.find(x => x.name === cs.name);
+    const b = h('button', { class: 'tool dstyle' + (cur ? ' on' : ''), type: 'button', 'aria-label': 'Kalem stili: ' + (cur ? cur.name : 'seç'), title: 'Kalem stilleri' + (cur ? ' · ' + cur.name : '') }, h('i', { class: 'dot', style: { background: cur ? cur.color : 'conic-gradient(#1f2f5c 0 25%,#1b6e3c 0 50%,#167a7a 0 75%,#6b3fa0 0)' } }));
+    b.addEventListener('click', () => openPop(b, stylePicker)); st.append(b);
   }
-  if (!pens.length && !box.childElementCount) { box.append(h('button', { class: 'tool dfav', type: 'button', 'aria-label': 'Favori kalem yok', title: 'Kalem panelinde ☆ ile favori ekle', onclick: () => toast('Favori eklemek için kalem panelindeki ☆ düğmesine dokun', 2200) }, icon(DOCK_EXTRA.favs.ic))); return; }
-  for (const [fv, i] of pens) {
-    const cv = h('canvas', { width: 30, height: 30 });
-    const b = h('button', { class: 'tool dfav' + (favIsCurrent(fv) ? ' on' : ''), type: 'button', 'aria-label': 'Favori ' + (PEN_NAMES[fv.type] || 'kalem') + ' ' + (i + 1), title: (PEN_NAMES[fv.type] || '') + ' · favori (basılı tut: seçenekler)' }, cv);
-    let lt = 0, long = false;
-    b.addEventListener('pointerdown', () => { long = false; clearTimeout(lt); lt = setTimeout(() => { long = true; favMenu(b, i); }, 520); });
-    ['pointerup', 'pointerleave', 'pointercancel'].forEach(t => b.addEventListener(t, () => clearTimeout(lt)));
-    b.addEventListener('contextmenu', e => { e.preventDefault(); long = true; favMenu(b, i); });
-    b.addEventListener('click', () => { if (!long) applyFav(fv); long = false; });
-    box.append(b);
-    requestAnimationFrame(() => miniStroke(cv, fv.type, { size: Math.min(fv.size, fv.type === 'hl' ? 8 : 4), color: fv.color, o: fv.o, d: fv.d }));
-  }
+  renderFavTray(box._tray, 'dfav');
 }
 { const rt = refreshToolbar; refreshToolbar = function (...a) { const r = rt.apply(this, a); $$('#ui .edock .dfavs').forEach(renderDockFavs); return r; }; }
 function dockBtn(id) {
@@ -251,14 +233,6 @@ if (!EMBED) {
 }
 /* araç çubuğu yeniden kurulunca kenar düğmeleri de yenilenir; düzenleyiciye kenar düğmeleri bağlantısı */
 { const b = buildTools; buildTools = function () { b(); buildDocks(); }; }
-{
-  const te = toolbarEditor;
-  toolbarEditor = function () {
-    const w = te();
-    if (!EMBED) w.append(h('button', { class: 'btn small', type: 'button', onclick: e => { e.stopPropagation(); const a = $('#moreBtn'); openPop(barIsUp() ? ($('#ui .edock .tool') || a) : a, pinManager); } }, icon(IC.pin || IC.gear), 'Kenar düğmeleri (çubuk gizliyken)'));
-    return w;
-  };
-}
 { const r = setReadOnly; setReadOnly = function (on, quiet) { r(on, quiet); $$('.edock .tool[data-item="readonly"]').forEach(x => x.classList.toggle('on', !!S.prefs.readOnly)); }; }
 
 /* ---------- 3) konum şeridi ---------- */
@@ -266,8 +240,9 @@ const shiftCtl = (() => {
   if (EMBED || PHONE) return null;
   const pg = h('i', { class: 'sc-pg', 'aria-hidden': 'true' }), scr = h('i', { class: 'sc-scr', 'aria-hidden': 'true' });
   const el = h('div', { class: 'floaty shiftctl', id: 'shiftCtl', role: 'slider', tabindex: '0', 'aria-label': 'Sayfanın yatay konumu', title: 'Sürükle: sayfayı sağa-sola kaydır · dokun: sayfa oraya gelir · iki kez dokun: ortala', hidden: true }, h('div', { class: 'sc-track' }, scr, pg));
-  $('#ui').append(el);
-  return { el, pg, scr, track: el.firstChild };
+  const track = el.firstChild; el.prepend(h('i', { class: 'sc-ar', 'aria-hidden': 'true' })); el.append(h('i', { class: 'sc-ar r', 'aria-hidden': 'true' }));
+  const bb = h('div', { class: 'botbar' }); $('#pager').before(bb); bb.append($('#pager'), el);   // sayfa numarası ve şerit tek satırda
+  return { el, pg, scr, track };
 })();
 function shiftGeom() {
   const v = ed.view, [lo, hi] = hRange(), cw = ed.maxW * v.z;
@@ -281,7 +256,6 @@ function shiftSync() {
   let can = false;
   if (on) { const [lo, hi] = hRange(); can = hi - lo > 4; }
   shiftCtl.el.hidden = !(on && can);
-  $('#pager').classList.toggle('lift', !shiftCtl.el.hidden);
   if (shiftCtl.el.hidden) return;
   const g = shiftGeom(), v = ed.view;
   Object.assign(shiftCtl.scr.style, { left: (-g.minX * g.s) + 'px', width: Math.max(6, ed.W * g.s) + 'px' });

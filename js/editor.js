@@ -134,8 +134,12 @@ function onResize() {
 /* Üst çubuk sığmazsa önce Kaydet yazısı gizlenir ve başlık daralır; yine sığmazsa araçlar alt satıra iner */
 function fitEbar() {
   const bar = $('#edView .ebar'), t = $('#tools'); if (!bar || !t || !bar.offsetWidth) return;
-  bar.classList.remove('tight', 'tight2');
-  if (t.scrollWidth > t.clientWidth + 1) { bar.classList.add('tight'); if (t.scrollWidth > t.clientWidth + 1) bar.classList.replace('tight', 'tight2'); }
+  const over = () => { t.classList.add('measure'); const o = t.scrollWidth > t.clientWidth + 1; t.classList.remove('measure'); return o; };
+  bar.classList.remove('tight', 'tight2'); t.classList.remove('slim');
+  if (over()) { bar.classList.add('tight'); if (over()) bar.classList.replace('tight', 'tight2'); }
+  // yine sığmıyorsa önce renkler çekilir (favoriler rengi zaten taşır), sonra araçlar kendi içinde kayar
+  if (over()) t.classList.add('slim');
+  const p = $('.pill', t); if (p) { const e = () => { p.classList.toggle('more-r', p.scrollLeft + p.clientWidth < p.scrollWidth - 4); p.classList.toggle('more-l', p.scrollLeft > 4); }; if (!p._e) { p._e = 1; p.addEventListener('scroll', e, { passive: true }); } e(); }
 }
 window.fitEbar = fitEbar;
 new ResizeObserver(onResize).observe(stage);
@@ -395,13 +399,13 @@ const TB_ITEMS = {
   dict: { name: 'Sözlük (yapay zekâ)', ic: IC.spark }, split: { name: 'Yan yana belge', ic: IC.split },
   readonly: { name: 'Okuma modu', ic: IC.lock }, aisel: { name: 'Alanı çevrele (YZ)', ic: IC.aisel, tool: true }, pagefix: { name: 'Sayfayı düzelt (YZ)', ic: IC.fixText }, sticky: { name: 'Yapışkan not', ic: IC.sticky }, find: { name: 'Belgede ara', ic: IC.search }, pgrid: { name: 'Tüm sayfalar', ic: IC.gridI }
 };
-const TB_DEFAULT = { order: ['pen', 'shape', 'hl', 'eraser', 'lasso', 'aisel', 'pagefix', 'text', 'sticky', 'image', 'capture', 'invert', 'dict', 'split', 'readonly', 'find', 'pgrid'], hidden: ['invert', 'dict', 'readonly', 'find', 'pgrid', 'pagefix'], colors: true, favs: true };
+const TB_DEFAULT = { order: ['pen', 'shape', 'hl', 'eraser', 'lasso', 'aisel', 'pagefix', 'text', 'sticky', 'image', 'capture', 'invert', 'dict', 'split', 'readonly', 'find', 'pgrid'], hidden: ['invert', 'dict', 'readonly', 'find', 'pgrid', 'pagefix'], colors: true, styles: true, favs: true };
 /* telefonda araç çubuğu: kalem araçları yok, okuma ve not araçları */
 const PHONE_TOOLS = ['sticky', 'find', 'pgrid', 'dict', 'invert'];
 function tbCfg() {
   const t = S.toolbar || {}; const order = (t.order || []).filter(k => TB_ITEMS[k]);
   TB_DEFAULT.order.forEach((k, i) => { if (order.includes(k)) return; const prev = TB_DEFAULT.order.slice(0, i).reverse().find(x => order.includes(x)); order.splice(prev ? order.indexOf(prev) + 1 : 0, 0, k); });
-  return { order, hidden: (t.hidden || TB_DEFAULT.hidden).filter(k => TB_ITEMS[k]), colors: t.colors !== false, favs: t.favs !== false };
+  return { order, hidden: (t.hidden || TB_DEFAULT.hidden).filter(k => TB_ITEMS[k]), colors: t.colors !== false, styles: t.styles !== false, favs: t.favs !== false };
 }
 function buildTools() {
   const box = $('#tools'); box.innerHTML = '';
@@ -423,7 +427,8 @@ function buildTools() {
   }
   box.append(pill);
   if (cfg.colors && !PHONE) box.append(h('div', { class: 'quick', id: 'quick' }));
-  if (cfg.favs && !PHONE) box.append(h('div', { class: 'favs', id: 'favs' }));
+  if (cfg.styles && !PHONE) box.append(h('div', { class: 'stylebox', id: 'stylebox' }));
+  if (cfg.favs && !PHONE) box.append(h('div', { class: 'favs', id: 'favs', role: 'group', 'aria-label': 'Favori kalemler' }));
   refreshToolbar();
 }
 /* Şekil kalemi ayrı düğmedir ama bir kalem türüdür (araç 'pen', tür 'shape'): renk, kalınlık, favoriler, geri alma, PDF… hepsi aynı çalışır */
@@ -464,77 +469,19 @@ function setInvert(on) {
   stage.classList.toggle('invert', S.prefs.invert);
   $$('.tool[data-item="invert"]').forEach(x => x.classList.toggle('on', S.prefs.invert));
 }
-function toolbarEditor() {
-  const wrap = h('div', { class: 'col' });
-  const render = () => {
-    const cfg = tbCfg(); wrap.innerHTML = '';
-    wrap.append(h('h3', null, 'Araç çubuğunu düzenle'), h('p', { class: 'notice' }, 'Göstermek istediklerinizi açın, okla sıralayın.'));
-    const list = h('div', { class: 'tblist' });
-    cfg.order.forEach((id, i) => {
-      if (id === 'split' && EMBED) return;
-      const it = TB_ITEMS[id], shown = !cfg.hidden.includes(id);
-      const sw = h('input', { type: 'checkbox', class: 'switch', 'aria-label': it.name + ' görünsün' }); sw.checked = shown;
-      sw.addEventListener('change', () => { const c = tbCfg(); c.hidden = sw.checked ? c.hidden.filter(x => x !== id) : [...c.hidden, id]; S.toolbar = c; saveSettings(); buildTools(); });
-      const mv = d => { const c = tbCfg(); const j = i + d; if (j < 0 || j >= c.order.length) return; [c.order[i], c.order[j]] = [c.order[j], c.order[i]]; S.toolbar = c; saveSettings(); buildTools(); render(); };
-      list.append(h('div', { class: 'tbrow' }, icon(it.ic), h('span', null, it.name),
-        h('button', { class: 'ibtn', type: 'button', 'aria-label': it.name + ' yukarı', disabled: i === 0 ? true : null, onclick: () => mv(-1) }, icon(IC.upArrow)),
-        h('button', { class: 'ibtn', type: 'button', 'aria-label': it.name + ' aşağı', disabled: i === cfg.order.length - 1 ? true : null, onclick: () => mv(1) }, icon(IC.downArrow)), sw));
-    });
-    wrap.append(list,
-      EMBED ? null : h('small', { class: 'segcap' }, 'Kaydırma düğmeleri (sağ üstte)'),
-      EMBED ? null : segRow([['off', 'Kapalı'], ['rd', 'Sağa ve aşağı'], ['all', 'Dört yön']], S.prefs.pan || 'rd', v => { S.prefs.pan = v; saveSettings(); buildPanBtns(); }, 'Kaydırma düğmeleri'),
-      toggleRow('tbColors', 'Son kullanılan renkler', cfg.colors, v => { const c = tbCfg(); c.colors = v; S.toolbar = c; saveSettings(); buildTools(); }),
-      toggleRow('tbFavs', 'Favori kalemler', cfg.favs, v => { const c = tbCfg(); c.favs = v; S.toolbar = c; saveSettings(); buildTools(); }));
-    wrap.append(h('div', { class: 'lbl' }, 'Favori kalemler'));
-    if (!S.fav.length) wrap.append(h('p', { class: 'notice' }, 'Henüz favori yok. Kalem ayarlarında “Favorilere ekle”ye dokunun.'));
-    S.fav.forEach((fv, i) => {
-      const cv = h('canvas', { width: 44, height: 28, style: { width: '44px', height: '28px' } });
-      wrap.append(h('div', { class: 'tbrow' }, cv, h('span', null, fv.name ? fv.name + ' · ' + (FONT_LABEL[fv.text && fv.text.font] || '') + ' ' + String(fv.text ? fv.text.size : '').replace('.', ',') + ' pt' : (PEN_NAMES[fv.type] || 'Kalem') + ' · ' + String(fv.size).replace('.', ',') + ' pt'),
-        h('button', { class: 'btn small danger', type: 'button', onclick: () => { S.fav.splice(i, 1); saveSettings(); refreshToolbar(); render(); toast('Favori kaldırıldı', 1200); } }, icon(IC.trash), 'Kaldır')));
-      requestAnimationFrame(() => miniStroke(cv, fv.type, { size: Math.min(fv.size, fv.type === 'hl' ? 8 : 4), color: fv.color, o: fv.o, d: fv.d }));
-    });
-    wrap.append(h('button', { class: 'btn small', type: 'button', onclick: () => { S.toolbar = JSON.parse(JSON.stringify(TB_DEFAULT)); saveSettings(); buildTools(); render(); } }, 'Varsayılana dön'));
-  };
-  render();
-  return wrap;
-}
 function curColorTool() { return ed.tool === 'hl' ? S.hl : ed.tool === 'text' ? S.text : S.pen[S.pen.type]; }
 function refreshToolbar() {
   $$('.tool[data-tool]').forEach(b => {
     const id = b.dataset.tool, on = id === toolKey(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
     const tip = b.querySelector('.tip'); if (tip) tip.style.background = id === 'pen' || id === 'shape' ? S.pen[penOfTool(id)].color : id === 'hl' ? S.hl.color : S.text.color;
   });
+  // renkler her araçta yerinde durur (araç değişince çubuk kaymasın); silgi, kement gibi araçlarda dokunmak kaleme döndürür
   const q = $('#quick'); if (q) {
-    q.innerHTML = '';
-    if (['pen', 'hl', 'text'].includes(ed.tool)) {
-      const cur = curColorTool();
-      S.recent.slice(0, S.fav.some(x => x.name) ? 3 : 5).forEach(c => q.append(h('button', { type: 'button', class: 'sw' + (c === (cur.color || '').toLowerCase() ? ' on' : ''), style: { background: c }, 'aria-label': 'Renk ' + c, onclick: () => setColor(c) })));
-    }
+    const live = ['pen', 'hl', 'text'].includes(ed.tool), cur = live ? curColorTool() : S.pen[S.pen.type]; q.innerHTML = '';
+    S.recent.slice(0, 4).forEach(c => q.append(h('button', { type: 'button', class: 'sw' + (live && c === (cur.color || '').toLowerCase() ? ' on' : ''), style: { background: c }, 'aria-label': 'Renk ' + c, onclick: () => { if (!['pen', 'hl', 'text'].includes(ed.tool)) setTool('pen'); setColor(c); } })));
   }
-  const f = $('#favs'); if (f) {
-    f.innerHTML = '';
-    // stilli favoriler (adı olanlar) tek bir “stil” düğmesinde toplanır
-    if (S.fav.some(x => x.name)) {
-      const st = S.hand.style, cur = st && S.fav.find(x => x.name === st.name);
-      const chip = h('button', { class: 'stylechip' + (cur ? ' on' : ''), type: 'button', title: 'Kalem stilleri', 'aria-label': 'Kalem stili: ' + (cur ? cur.name : 'seçilmedi') },
-        h('i', { class: 'dot', style: { background: cur ? cur.color : 'conic-gradient(#1f2f5c 0 25%,#1b6e3c 0 50%,#167a7a 0 75%,#6b3fa0 0)' } }), h('span', null, cur ? cur.name : 'Stiller'), h('i', { class: 'caret' }));
-      chip.addEventListener('pointerdown', () => { if (popAnchor === chip) popAnchorTapped(chip); });
-      chip.addEventListener('click', () => openPop(chip, stylePicker));
-      f.append(chip);
-    }
-    S.fav.forEach((fv, i) => {
-      if (fv.name) return;
-      const cv = h('canvas', { width: 30, height: 30 });
-      const fb = h('button', { class: 'fav', type: 'button', title: (PEN_NAMES[fv.type] || '') + ' · favori (kaldırmak için basılı tutun)', 'aria-label': 'Favori kalem ' + (i + 1) }, cv);
-      let lt = 0, long = false;
-      fb.addEventListener('pointerdown', () => { long = false; clearTimeout(lt); lt = setTimeout(() => { long = true; favMenu(fb, i); }, 520); });
-      ['pointerup', 'pointerleave', 'pointercancel'].forEach(t => fb.addEventListener(t, () => clearTimeout(lt)));
-      fb.addEventListener('contextmenu', e => { e.preventDefault(); long = true; favMenu(fb, i); });
-      fb.addEventListener('click', () => { if (!long) applyFav(fv); long = false; });
-      f.append(fb);
-      requestAnimationFrame(() => miniStroke(cv, fv.type, { size: Math.min(fv.size, fv.type === 'hl' ? 8 : 4), color: fv.color, o: fv.o, d: fv.d }));
-    });
-  }
+  const sb = $('#stylebox'); if (sb) { const k = (S.hand.style && S.hand.style.name || '') + '|' + S.fav.filter(x => x.name).map(x => x.name + x.color).join(); if (sb._k !== k) { sb._k = k; sb.innerHTML = ''; sb.append(styleChip()); } }
+  const f = $('#favs'); if (f) renderFavTray(f);
   fitEbar();
 }
 function stylePicker() {
@@ -558,12 +505,7 @@ function stylePicker() {
   return wrap;
 }
 function favMenu(anchor, i) {
-  const fv = S.fav[i]; if (!fv) return;
-  openPop(anchor, () => menu([
-    { label: 'Bu kalemi kullan', icon: IC.pen, onClick: () => applyFav(fv) },
-    { label: 'Favorilerden kaldır', icon: IC.trash, danger: true, onClick: () => { S.fav.splice(i, 1); saveSettings(); refreshToolbar(); toast('Favori kaldırıldı', 1200); } },
-    { label: 'Araç çubuğunu düzenle…', icon: IC.gear, onClick: () => openPop($('#moreBtn'), toolbarEditor) }
-  ]));
+  favPenMenu(anchor, i);   // adsız favori: favpens.js · adlı olanlar (stil): styles.js
 }
 function setColor(c) {
   if (ed.tool === 'text') { S.text.color = c; if (ed.editing) { ed.editing.t.color = c; styleTbox(ed.editing.el, ed.editing.t); } }
@@ -571,13 +513,15 @@ function setColor(c) {
   if (S.hand.style) S.hand.style = null;
   pushRecent(c); saveSettings(); refreshToolbar(); updateCursorStyle();
 }
-function applyFav(fv) {
-  if (fv.type === 'hl') { Object.assign(S.hl, { size: fv.size, color: fv.color, o: fv.o }); setTool('hl'); }
-  else { if (fv.type === 'shape' && S.pen.type !== 'shape') S.pen.prev = S.pen.type; S.pen.type = fv.type; Object.assign(S.pen[fv.type], { size: fv.size, color: fv.color, o: fv.o }); if (fv.type === 'shape') S.pen.shape.d = fv.d || ''; setTool('pen'); }
+function applyFav(fv, quiet) {
+  const feel = {}; for (const k of ['tip', 'pr', 'st']) if (fv[k] != null) feel[k] = fv[k];
+  const go = t => { if (quiet && ed.tool === t) { refreshToolbar(); updateCursorStyle(); } else setTool(t); };   // düzenlerken açık panel kapanmasın
+  if (fv.type === 'hl') { Object.assign(S.hl, { size: fv.size, color: fv.color, o: fv.o, ...feel }); go('hl'); }
+  else { if (fv.type === 'shape' && S.pen.type !== 'shape') S.pen.prev = S.pen.type; S.pen.type = fv.type; Object.assign(S.pen[fv.type], { size: fv.size, color: fv.color, o: fv.o, ...feel }); if (fv.type === 'shape') S.pen.shape.d = fv.d || ''; go('pen'); }
   // Stilli favori: düzeltilen el yazısı ve Metin aracı bu yazı tipi ve boyutla yazar
   if (fv.text) { S.hand.style = { ...fv.text, name: fv.name || '', color: fv.color }; Object.assign(S.text, { font: fv.text.font, size: fv.text.size, color: fv.color, bold: (fv.text.wt || 400) >= 700, wt: fv.text.wt || 0 }); }
   else S.hand.style = null;
-  saveSettings(); refreshToolbar();
+  saveSettings(); refreshToolbar(); if (quiet) return;
   toast(fv.name ? fv.name + ' · ' + (FONT_LABEL[fv.text && fv.text.font] || 'Kalem') + ' ' + String(fv.text ? fv.text.size : fv.size).replace('.', ',') + ' pt' : (PEN_NAMES[fv.type] || 'Kalem') + ' seçildi', 1600);
 }
 function setTool(t) {
@@ -602,8 +546,8 @@ function penPanel(tool) {
   const type = () => isHl ? 'hl' : S.pen.type, cfg = () => penCfg(type());
   const wrap = h('div', { class: 'col' });
   const preview = h('canvas', { class: 'preview' });
-  const drawPrev = () => requestAnimationFrame(() => { miniStroke(preview, type(), cfg(), true); refreshToolbar(); });
-  let sizeRow, opRow;
+  const drawPrev = () => requestAnimationFrame(() => { miniStroke(preview, type(), cfg(), true); refreshToolbar(); if (wrap._sync) wrap._sync(); const g = glyphs[type()]; if (g) g.querySelector('.pgl').innerHTML = penGlyph({ ...cfg(), type: type() }); });
+  let sizeRow, opRow; const glyphs = {};
   const rebuildRows = () => {
     const c = cfg();
     const nSize = rangeRow('pSize', 'Kalınlık', isHl ? 4 : .4, isHl ? 40 : (type() === 'brush' ? 30 : 16), isHl ? 1 : .1, c.size, v => v.toFixed(1).replace('.', ',') + ' pt', v => { cfg().size = v; saveSettings(); drawPrev(); });
@@ -612,50 +556,54 @@ function penPanel(tool) {
     const ng = swatchGrid(c.color, isHl ? HL_PALETTE : PALETTE.slice(0, 9), col => { cfg().color = col; pushRecent(col); saveSettings(); drawPrev(); updateCursorStyle(); });
     if (wrap._sw) wrap._sw.replaceWith(ng); wrap._sw = ng;
   };
-  wrap.append(h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px' } }, h('h3', null, isHl ? 'Fosforlu kalem' : PEN_NAMES[S.pen.type]), h('small', { class: 'pcap' }, 'S Pen basınç ve eğim')));
+  wrap.append(h('h3', null, isHl ? 'Fosforlu kalem' : PEN_NAMES[S.pen.type]));
   if (!isHl) {
     const types = h('div', { class: 'ptypes' });
     PEN_TYPES.forEach(pt => {
-      const cv = h('canvas'); const b = h('button', { type: 'button', class: 'ptype' + (pt.id === S.pen.type ? ' on' : ''), 'aria-label': PEN_NAMES[pt.id], 'aria-pressed': pt.id === S.pen.type ? 'true' : 'false' }, cv, pt.name);
+      const b = h('button', { type: 'button', class: 'ptype' + (pt.id === S.pen.type ? ' on' : ''), 'aria-label': PEN_NAMES[pt.id], 'aria-pressed': pt.id === S.pen.type ? 'true' : 'false' }, penGlyphEl({ ...S.pen[pt.id], type: pt.id }), pt.name);
       b.addEventListener('click', () => { if (S.pen.type !== 'shape') S.pen.prev = S.pen.type; S.pen.type = pt.id; saveSettings(); [...types.children].forEach(x => { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); }); b.classList.add('on'); b.setAttribute('aria-pressed', 'true'); wrap.querySelector('h3').textContent = PEN_NAMES[pt.id]; rebuildRows(); buildFeel(); drawPrev(); updateCursorStyle(); });
-      types.append(b); requestAnimationFrame(() => miniStroke(cv, pt.id, { ...S.pen[pt.id], color: getComputedStyle(document.body).getPropertyValue('--ink').trim() || '#1a2033' }));
+      types.append(b); glyphs[pt.id] = b;
     });
     wrap.append(types);
   }
   wrap.append(preview);
   rebuildRows();
   wrap.append(sizeRow, opRow, h('div', { class: 'lbl' }, 'Renk'), wrap._sw);
-  const right = h('div', { class: 'col pcol2' });
-  // kaleme özel his ayarları (tür değişince yenilenir)
-  const feelBox = h('div', { class: 'col penfeel' }); right.append(feelBox);
-  const pct = v => '%' + Math.round(v), setF = (k, v) => { cfg()[k] = v / 100; saveSettings(); drawPrev(); };
+  const right = h('div', { class: 'col pcol2' }), pct = v => '%' + Math.round(v), setF = (k, v) => { cfg()[k] = v / 100; saveSettings(); drawPrev(); };
+  // sağ sütun: kaleme özel his · bütün kalemlerde geçerli hareketler · el yazısı (hepsi alt alta uzamasın diye sekmeli)
+  const tabs = isHl ? null : [['feel', type() === 'shape' ? 'Çizgi' : 'Yazı hissi'], ['gest', 'Hareketler'], ...(window.handSettingsRows ? [['hand', 'El yazısı']] : [])];
+  const box = h('div', { class: 'col penfeel' });
   const buildFeel = () => {
-    const t = type(), f = feelOf(t); feelBox.innerHTML = ''; { const c = wrap.querySelector('.pcap'); if (c) c.hidden = t === 'shape'; }
-    if (t === 'shape') feelBox.append(h('div', { class: 'lbl' }, 'Çizgi biçimi'),
+    const t = type(), f = feelOf(t); box.innerHTML = '';
+    { const b = right.querySelector('.seg button'); if (b && !isHl) b.textContent = t === 'shape' ? 'Çizgi' : 'Yazı hissi'; }
+    if (!isHl && penTab === 'gest') box.append(
+      toggleRow('pShape', 'Çiz ve tut', S.feel.shape, v => { S.feel.shape = v; saveSettings(); }, 'Çizip kalemi bekletince kusursuz şekle dönüşür'),
+      toggleRow('pScratch', 'Silmek için karala', S.feel.scratch !== false, v => { S.feel.scratch = v; saveSettings(); buildFeel(); }, 'Yazının üstünden sık sık ileri geri geçince silinir; normal yazı silinmez'),
+      S.feel.scratch !== false ? toggleRow('pScrAll', 'Fosforluyu da sil', S.feel.scratchAll !== false, v => { S.feel.scratchAll = v; saveSettings(); }, 'Karalanan yerdeki fosforlu çizgiler de gider') : null,
+      toggleRow('pCircle', 'Seçim için daire çiz', S.feel.circle !== false, v => { S.feel.circle = v; saveSettings(); }, 'Çember çiz, kaldır, çizgisine basılı tut: içindekiler seçilir'));
+    else if (!isHl && penTab === 'hand') box.append(handSettingsRows());
+    else if (t === 'shape') box.append(
       segRow([['', 'Sürekli'], ['dash', 'Kesikli'], ['dot', 'Noktalı']], cfg().d || '', v => { cfg().d = v; saveSettings(); drawPrev(); }, 'Çizgi biçimi'),
-      h('p', { class: 'notice' }, 'Serbestçe çiz, kalemi kaldırınca düzelir: çizgi, köşeli çizgi, ok, daire, elips, üçgen, dörtgen, çokgen. Beklemek gerekmez. Şekle benzemeyen çizgi düzgün bir eğri olur.'));
+      h('p', { class: 'notice' }, 'Serbestçe çiz; kalemi kaldırınca çizgi, ok, elips, üçgen, dörtgen ya da çokgen olur. Benzemeyen çizgi düzgün bir eğriye döner.'));
     else {
-      feelBox.append(h('div', { class: 'lbl' }, 'Yazı hissi · ' + PEN_NAMES[t]));
-      if (t === 'fountain') feelBox.append(rangeRow('pTip', 'Uç keskinliği', 0, 100, 1, f.tip * 100, pct, v => setF('tip', v)));
-      if (!isHl) feelBox.append(rangeRow('pPress', 'Basınç duyarlılığı', 0, 100, 1, f.pr * 100, pct, v => setF('pr', v)));
-      feelBox.append(rangeRow('pStab', 'Çizgi stabilizasyonu', 0, 100, 1, f.st * 100, v => v ? pct(v) : 'Kapalı', v => setF('st', v)), h('small', { class: 'hint' }, 'Yazarken titremeyi ve küçük kancaları temizler; harfin biçimi bozulmaz.'));
-      if (t === 'pencil') feelBox.append(toggleRow('pTilt', 'Eğimle gölgelendirme', S.feel.tilt, v => { S.feel.tilt = v; saveSettings(); drawPrev(); }, 'Kurşun kalemi yatırınca çizgi genişler'));
-      feelBox.append(toggleRow('pShape', 'Çiz ve tut', S.feel.shape, v => { S.feel.shape = v; saveSettings(); }, 'Çizip kalemi bekletince kusursuz şekle dönüşür'));
+      if (t === 'fountain') box.append(rangeRow('pTip', 'Uç keskinliği', 0, 100, 1, f.tip * 100, pct, v => setF('tip', v)));
+      if (!isHl) box.append(rangeRow('pPress', 'Basınç duyarlılığı', 0, 100, 1, f.pr * 100, pct, v => setF('pr', v)));
+      box.append(rangeRow('pStab', 'Çizgi stabilizasyonu', 0, 100, 1, f.st * 100, v => v ? pct(v) : 'Kapalı', v => setF('st', v)), h('small', { class: 'hint' }, 'Yazarken titremeyi ve küçük kancaları temizler; harfin biçimi bozulmaz.'));
+      if (t === 'pencil') box.append(toggleRow('pTilt', 'Eğimle gölgelendirme', S.feel.tilt, v => { S.feel.tilt = v; saveSettings(); drawPrev(); }, 'Kalemi yatırınca çizgi genişler'));
+      if (isHl) box.append(toggleRow('pShape', 'Çiz ve tut', S.feel.shape, v => { S.feel.shape = v; saveSettings(); }, 'Çizip bekletince düz çizgiye döner'));
     }
-    if (!isHl) feelBox.append(h('div', { class: 'lbl' }, 'Kalem hareketleri'),
-      toggleRow('pScratch', 'Silmek için karala', S.feel.scratch !== false, v => { S.feel.scratch = v; saveSettings(); buildFeel(); }, 'Yazının üzerini zikzakla karalayınca silinir'),
-      S.feel.scratch !== false ? toggleRow('pScrAll', 'Vurgulayıcıyı da sil', S.feel.scratchAll !== false, v => { S.feel.scratchAll = v; saveSettings(); }, 'Karalanan yerdeki fosforlu çizgiler de silinir') : null,
-      toggleRow('pCircle', 'Seçim için daire çiz', S.feel.circle !== false, v => { S.feel.circle = v; saveSettings(); }, 'Yazının etrafına çember çiz, kaldır, çizgisine basılı tut: içindekiler seçilir'));
+    if (typeof placePop === 'function') requestAnimationFrame(placePop);
   };
-  buildFeel();
-  const favRow = h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
-    h('button', { type: 'button', class: 'btn small', onclick: () => { const c = cfg(); S.fav = [{ type: type(), size: c.size, color: c.color, o: c.o, ...(c.d ? { d: c.d } : {}) }, ...S.fav.filter(f => !f.name).slice(0, 19), ...S.fav.filter(f => f.name)]; saveSettings(); refreshToolbar(); toast('Favori kalemlere eklendi', 1500); } }, icon(IC.star), 'Favorilere ekle'));
-  if (S.fav.length) { const clr = h('button', { type: 'button', class: 'btn small' }, 'Favorileri temizle'); clr.addEventListener('click', () => { S.fav = []; saveSettings(); refreshToolbar(); clr.remove(); }); favRow.append(clr); }
-  wrap.append(favRow);
-  if (!isHl && window.handSettingsRows) right.append(handSettingsRows());
+  if (tabs) right.append(segRow(tabs, tabs.some(t => t[0] === penTab) ? penTab : (penTab = 'feel'), v => { penTab = v; buildFeel(); }, 'Kalem ayarları')); else right.append(h('div', { class: 'lbl' }, 'Yazı hissi'));
+  right.append(box); buildFeel();
+  // favori: bu ayarla kaydet
+  const favB = h('button', { type: 'button', class: 'btn small favbtn', onclick: () => { addFav(penSnap(type())); syncFav(); } }), syncFav = () => { const has = favPens().some(([f]) => favSame(f, penSnap(type()))); favB.innerHTML = ''; favB.append(icon(has ? IC.check : IC.star), has ? 'Favorilerde' : 'Favorilere ekle'); favB.disabled = has; };
+  wrap.append(h('div', { class: 'favft' }, favB, h('button', { type: 'button', class: 'btn small', onclick: () => openBarEditor('favs') }, 'Favoriler…')));
+  wrap._sync = syncFav; syncFav();
   drawPrev();
   return h('div', { class: 'penp2' }, wrap, right);
 }
+let penTab = 'feel';
 function eraserPanel() {
   const clearBtn = h('button', { type: 'button', class: 'btn small danger' }, icon(IC.trash), 'Bu sayfayı temizle');
   clearBtn.addEventListener('click', () => {
@@ -722,14 +670,14 @@ function settingsPanel() {
       toggleRow('sVoice', 'Basılı tutunca sesli oku', S.voice.hold, v => { S.voice.hold = v; saveSettings(); }, 'İngiliz kadın sesi'),
       PHONE ? null : toggleRow('sCont', 'Metnin devamına ekle', S.hand.cont !== false, v => { S.hand.cont = v; saveSettings(); }, 'El yazısı düzeltilmiş metnin arkasına eklenir')),
     h('div', { class: 'mfoot' },
-      PHONE ? null : h('button', { type: 'button', class: 'btn small', onclick: () => openPop($('#moreBtn'), toolbarEditor) }, icon(IC.gear), 'Araç çubuğu'),
+      PHONE ? null : h('button', { type: 'button', class: 'btn small', onclick: () => openBarEditor('tools') }, icon(IC.sliders), 'Araç çubuğu'),
       h('button', { type: 'button', class: 'btn small primary', onclick: () => { closePop(); openSettings(); } }, icon(IC.gear), 'Tüm ayarlar')));
 }
 function renderReadout(e) {
   const ro = ed.readout; if (!ro) return;
   if (!e) { ro.innerHTML = S.prefs.penSeen ? 'Kalemi ekrana yaklaştırın veya dokundurun.' : 'Henüz kalem algılanmadı. S Pen ile ekrana dokunun.'; return; }
   const tilt = Math.round(Math.hypot(e.tiltX || 0, e.tiltY || 0));
-  const btn = (e.buttons & 32) ? 'silgi ucu' : (e.buttons & 2) ? '<b>yan tuş basılı</b>' : e.buttons ? 'temas' : 'havada';
+  const btn = (e.buttons & 32) ? 'silgi ucu' : penHeld(e) ? '<b>yan tuş basılı</b>' : e.pressure ? 'temas' : 'havada';
   ro.innerHTML = `tür <b>${e.pointerType}</b> · ${btn}<br>basınç <b>${(e.pressure || 0).toFixed(3)}</b> · eğim <b>${tilt}°</b><div class="meter"><i style="width:${Math.round((e.pressure || 0) * 100)}%"></i></div>`;
 }
 
@@ -857,8 +805,10 @@ function onDown(e) {
   stopInertia();
   if (pt === 'mouse' && e.button === 1) { capture(e); ed.ptrs.set(e.pointerId, { g: 'pan', lx: e.clientX, ly: e.clientY }); return; }
   let tool = ed.tool;
-  if (pt === 'pen' && ((e.buttons & 32) || e.button === 5)) tool = 'eraser';
-  else if ((pt === 'pen' && ((e.buttons & 2) || e.button === 2 || penBtnNative)) || (pt === 'mouse' && e.button === 2)) { if (S.prefs.side !== 'off') tool = S.prefs.side; }
+  if (pt === 'pen') {
+    const k = penContact(e); if (k === 'air') return;   // tuşa havada basıldı: kalem ekranda değil
+    if (k === 'tip') tool = 'eraser'; else if (k === 'side' && S.prefs.side !== 'off') tool = S.prefs.side;
+  } else if (pt === 'mouse' && e.button === 2 && S.prefs.side !== 'off') tool = S.prefs.side;
   capture(e); startTool(e, tool);
 }
 function startTool(e, tool) {
@@ -883,7 +833,7 @@ function onMove(e) {
   const st = ed.ptrs.get(e.pointerId);
   if (e.pointerType === 'pen') { ed.lastPen = now(); ed.lastPenAt = Date.now(); if (ed.touches.size) penSeenNow(!!(e.buttons & 1)); if (ed.readout) renderReadout(e); }
   if (!st) {
-    if (e.pointerType === 'pen' && !(e.buttons & 1) && e.target && stage.contains(e.target)) { ed.rect = ed.rect || stage.getBoundingClientRect(); showCursor(e, (penBtnNative || (e.buttons & 2)) && S.prefs.side === 'eraser' ? 'eraser' : undefined); }
+    if (e.pointerType === 'pen' && (!(e.buttons & 1) || !e.pressure) && e.target && stage.contains(e.target)) { ed.rect = ed.rect || stage.getBoundingClientRect(); showCursor(e, penHeld(e) && S.prefs.side === 'eraser' ? 'eraser' : undefined); }
     else if (e.pointerType === 'touch' && ed.touches.has(e.pointerId)) touchMove(e);
     return;
   }
@@ -1151,7 +1101,7 @@ function endDraw(st, cancel) {
   const pen = L.type === 'shape';
   let pts = L.shape ? L.pts : L.ink.finish();
   // Karalayarak sil: yazının üzerini zikzakla karalayınca altındaki yazı silinir, karalama çizilmez
-  if (!L.shape && L.type !== 'hl' && S.feel.scratch !== false && scratchErase(L.pv, { id: uid(), t: 'ballpoint', c: L.color, o: 1, p: new Float32Array(pts) })) { renderLive(); return; }
+  if (!L.shape && L.type !== 'hl' && S.feel.scratch !== false && scratchErase(L.pv, L.raw)) { renderLive(); return; }
   // Şekil kalemi: kalem kalkar kalkmaz düzelir (beklemek gerekmez)
   let made = !!L.shape;
   if (pen && !L.shape) {
@@ -1197,64 +1147,16 @@ function circleSelect(pv, l) {
 }
 
 /* ---------- karalayarak silme ----------
-   Profesyonel uygulamalardaki “scratch out / scribble to erase” gibi: aynı alanda en az 4 kez ileri-geri giden,
-   toplam yolu genişliğinin ~3 katından uzun bir zikzak çizgi karalama sayılır. Altında yazı yoksa normal çizgi kalır. */
-function reversals(vals, th) {
-  let dir = 0, ext = vals[0], cnt = 0;
-  for (const v of vals) {
-    if (!dir) { if (Math.abs(v - ext) > th) { dir = v > ext ? 1 : -1; ext = v; } continue; }
-    if (dir > 0) { if (v > ext) ext = v; else if (ext - v > th) { cnt++; dir = -1; ext = v; } }
-    else { if (v < ext) ext = v; else if (v - ext > th) { cnt++; dir = 1; ext = v; } }
-  }
-  return cnt;
-}
-function isScratch(s) {
-  const p = s.p, n = p.length / 3; if (n < 14) return false;
-  const xs = [], ys = []; let tx = 0, ty = 0;
-  for (let i = 0; i < n; i++) { xs.push(p[3 * i]); ys.push(p[3 * i + 1]); if (i) { tx += Math.abs(p[3 * i] - p[3 * i - 3]); ty += Math.abs(p[3 * i + 1] - p[3 * i - 2]); } }
-  const w = Math.max(...xs) - Math.min(...xs), hg = Math.max(...ys) - Math.min(...ys);
-  if (Math.max(w, hg) < 6) return false;
-  const rx = reversals(xs, Math.max(1.5, w * .22)), ry = reversals(ys, Math.max(1.5, hg * .22));
-  return (rx >= 4 && tx >= w * 3) || (ry >= 4 && ty >= hg * 3 && w < hg * 2.5);
-}
-function convexHull(pts) {
-  const P = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (P.length < 3) return P;
-  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const lo = [], up = [];
-  for (const q of P) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
-  for (let i = P.length - 1; i >= 0; i--) { const q = P[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
-  up.pop(); lo.pop(); return lo.concat(up);
-}
-function scratchErase(pv, s) {
-  if (!isScratch(s)) return false;
-  const p = s.p, n = p.length / 3, pts = [];
-  for (let i = 0; i < n; i++) pts.push([p[3 * i], p[3 * i + 1]]);
-  const hull = convexHull(pts); if (hull.length < 3) return false;
-  const sb = strokeBB(s);
-  const cx = hull.reduce((a, q) => a + q[0], 0) / hull.length, cy = hull.reduce((a, q) => a + q[1], 0) / hull.length;
-  const grow = Math.max(3 / ed.view.z + 1, Math.min(sb.x1 - sb.x0, sb.y1 - sb.y0) * .15);
-  const poly = hull.map(q => { const dx = q[0] - cx, dy = q[1] - cy, d = Math.hypot(dx, dy) || 1; return { x: q[0] + dx / d * grow, y: q[1] + dy / d * grow }; });
-  const A = ann(pv.meta.id), dead = new Set(), deadT = new Set();
-  const cover = (x0, y0, x1, y1) => { const ox = Math.max(0, Math.min(x1, sb.x1) - Math.max(x0, sb.x0)), oy = Math.max(0, Math.min(y1, sb.y1) - Math.max(y0, sb.y0)); return ox * oy / Math.max(1e-6, (x1 - x0) * (y1 - y0)); };
-  for (const o of A.s) {
-    if (o.t === 'hl' && S.feel.scratchAll === false) continue;
-    const b = strokeBB(o); if (b.x1 < sb.x0 || b.x0 > sb.x1 || b.y1 < sb.y0 || b.y0 > sb.y1) continue;
-    const q = o.p, m = q.length / 3, step = Math.max(1, Math.floor(m / 30)); let ins = 0, tot = 0;
-    for (let i = 0; i < m; i += step) { tot++; if (pip(q[3 * i], q[3 * i + 1], poly)) ins++; }
-    const f = tot ? ins / tot : 0;
-    if (f >= .35 || (f >= .15 && cover(b.x0, b.y0, Math.max(b.x1, b.x0 + 1), Math.max(b.y1, b.y0 + 1)) >= .6)) dead.add(o);
-  }
-  for (const t of A.t) {
-    const tw = t.w || 20, th = t.h || 20, c = cover(t.x, t.y, t.x + tw, t.y + th);
-    if ((pip(t.x + tw / 2, t.y + th / 2, poly) && c >= .2) || c >= .45) deadT.add(t);
-  }
-  if (!dead.size && !deadT.size) return false;
+   Neyin karalama sayıldığı stroke.js'te (scribbleTargets): yazının içinden geçen, düz ve sık ileri-geri çizgi. */
+function scratchErase(pv, raw) {
+  const A = ann(pv.meta.id), hit = scribbleTargets(raw, ed.view.z, A.s, A.t, S.feel.scratchAll !== false); if (!hit) return false;
   const pid = pv.meta.id, b = snap(pid);
-  A.s = A.s.filter(o => !dead.has(o)); A.t = A.t.filter(t => !deadT.has(t));
+  A.s = A.s.filter(o => !hit.s.has(o)); A.t = A.t.filter(t => !hit.t.has(t));
   pushOp({ k: 'page', pid, b, a: snap(pid) });
-  if (deadT.size) renderLayer(pv);
+  if (hit.t.size) renderLayer(pv);
   requestFrame(true);
-  toast('Karalanan yazı silindi · geri almak için ↶', 1600);
+  const op = ed.undo[ed.undo.length - 1], msg = 'Karalanan yazı silindi';
+  if (window.toastAction) toastAction(msg, 'Geri al', () => { if (ed.undo[ed.undo.length - 1] === op) undo(); }); else toast(msg, 1600);
   return true;
 }
 
@@ -1628,16 +1530,27 @@ window.panSync = panSync; window.buildPanBtns = buildPanBtns;
 buildPanBtns();
 
 /* ---------- S Pen yan tuşu (Android'den bildirilir) ---------- */
+/* Tuş durumu sayfaya olay içinde gelmez (WebView iletmez). __penButton haberi de temastan sonra varabilir; bu yüzden kalem
+   değdiği an Android'e doğrudan sorulur (penState eşzamanlıdır). Araç temasta belirlenir ve kalem kalkana kadar değişmez. */
 let penBtnNative = false;
+const penBits = () => { try { return typeof Native !== 'undefined' && Native && Native.penState ? Native.penState() : -1; } catch (e) { return -1; } };
+const penHeld = e => penBtnNative || !!(e && e.buttons & 2);
+function penContact(e) {
+  if ((e.buttons & 32) || e.button === 5) return 'tip';
+  const b = penBits();
+  if (b < 0) return (e.buttons & 2) || e.button === 2 || penBtnNative ? 'side' : '';
+  if (!(b & 2) && !e.pressure) return 'air';
+  return b & 8 ? 'tip' : b & 5 ? 'side' : '';
+}
 window.__penButton = on => {
   penBtnNative = !!on;
+  const t = $('.tool[data-item="eraser"]'); if (t) t.classList.toggle('peek', penBtnNative && S.prefs.side === 'eraser');
   if (!on || S.prefs.side !== 'eraser' || !ed.note) return;
+  // tuşa kalem değdikten hemen sonra basıldıysa yeni başlayan çizgi silgiye döner; yazının ortasında yanlışlıkla basmak yazıyı bozmaz
   for (const [id, st] of ed.ptrs) {
-    if (st.g !== 'draw' || !st.live || st.live !== ed.live) continue;
-    const L = st.live, last = L.last;
-    endDraw(st, now() - L.t0 < 400);           // yeni başlamış çizgiyi at, uzun çizgiyi koru
-    if (last) { ed.erase = { pages: new Map(), last: { pv: L.pv, x: last.x, y: last.y } }; ed.ptrs.set(id, { g: 'erase' }); }
-    else ed.ptrs.delete(id);
+    const L = st.live; if (st.g !== 'draw' || !L || L !== ed.live || now() - L.t0 > 300) continue;
+    const last = L.last; endDraw(st, true); ed.ptrs.delete(id);
+    if (last) { ed.erase = { pages: new Map(), last: { pv: L.pv, x: last.x, y: last.y } }; ed.ptrs.set(id, { g: 'erase' }); eraseSeg(L.pv, last.x, last.y, last.x, last.y); }
   }
 };
 

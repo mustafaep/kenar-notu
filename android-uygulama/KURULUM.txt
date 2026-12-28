@@ -1,6 +1,6 @@
 KENAR NOTU — ANDROID KURULUM NOTLARI
 =====================================
-Sürüm 3.5.0 · Paket adı: com.kenarnotu.app · Android 8.0 ve üstü (Galaxy Tab için hazırlandı)
+Sürüm 3.6.0 · Paket adı: com.kenarnotu.app · Android 8.0 ve üstü (Galaxy Tab için hazırlandı)
 
 
 A) APK'YI OLUŞTURMA (bilgisayarda, bir kez)
@@ -113,6 +113,25 @@ G) YENİ (2.2.0)
 - PDF renklerini ters çevirme: ⋯ → "PDF renklerini ters çevir" (gece okuma). İsterseniz araç çubuğuna da
   ay simgesi olarak ekleyebilirsiniz. Kaydedilen PDF'in renkleri değişmez.
 
+
+KK) YENİ (3.6.0) — karalayınca silme ve S Pen tuşu düzeldi, favori kalem tepsisi, elden geçen tasarım
+-----------------------------------------------------------------------------------------------------
+- KARALAYINCA SİLME artık normal yazıyı silmez. Silinmesi için karalamanın gerçekten yazının ÜSTÜNDEN, düz ve sık
+  geçmesi gerekir (en az 5 geçiş). Bitişik yazı, "m", "w", sıkışık satır, fosforlunun üstüne yazmak ve aynı harfin
+  üstünden gitmek karalama sayılmaz. Yanlış silinirse bildirimdeki "Geri al" yeter.
+- S PEN TUŞUYLA SİLGİ: tuş durumu kalem değdiği an Android'den doğrudan okunur; önce mürekkep başlamaz.
+  · Araç temasta belirlenir, kalem kalkana kadar değişmez: yazının ortasında tuşa yanlışlıkla basmak yazıyı bozmaz.
+  · Tuşa havada basınca silgi halkası görünür. Android 13 ve öncesindeki Samsung tuş bildirimleri de tanınır.
+- FAVORİ KALEMLER yenilendi: çubukta ucu yukarı bakan kalemler olarak durur; gövde rengi mürekkep, gövdedeki çizgi
+  kalınlıktır; seçili kalem yükselir. "+" şu anki kalemi ekler. Basılı tut: düzenle, şu anki kalemle değiştir, kaldır.
+  Favori kalemin bütün ayarını taşır (kalınlık, opaklık, renk, çizgi biçimi, uç, basınç, stabilizasyon).
+- ARAÇ ÇUBUĞU AYARLARI (⋯ → Araç çubuğu, ya da Ayarlar → Araç çubuğu): Stiller, renkler ve favoriler ayrı ayrı
+  gizlenir. Araçlar kutucuklardan açılıp kapanır, basılı tutup sürükleyerek sıralanır. Favoriler ayrı sekmede.
+- KALEM PANELİ sekmeli: Yazı hissi · Hareketler · El yazısı. "Favorileri temizle" kaldırıldı (stilleri de siliyordu).
+- TASARIM: araç değişince çubuk yerinden oynamaz; dik tutunca favoriler hep görünür, araçlar kendi içinde kayar;
+  sayfa numarası ve konum şeridi tek satırda; seçim çubuğu simgeli; Çizim penceresi, sürgüler, başlıklar ve telefon
+  kitaplığı düzeltildi; ayarlarda yalnız seçili seçeneğin açıklaması görünür.
+- APK'yı yeniden oluşturmak gerekir (S Pen tuşu Android tarafında).
 
 JJ) YENİ (3.5.0) — donma giderildi (Drive'a arka planda kayıt), düzelten yazı, Şekil kalemi
 -------------------------------------------------------------------------------------------

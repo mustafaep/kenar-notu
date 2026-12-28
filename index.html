@@ -85,13 +85,14 @@
             <button class="ibtn" id="zIn" type="button" aria-label="Yakınlaştır"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button>
           </div>
           <div class="floaty selbar" id="selbar" hidden>
-            <button class="btn" id="sDel" type="button">Sil</button>
-            <button class="btn" id="sDup" type="button">Çoğalt</button>
-            <button class="btn" id="sCol" type="button">Renk</button>
+            <button class="btn" id="sCol" type="button"><i class="cdot" aria-hidden="true"></i>Renk</button>
+            <button class="btn" id="sDup" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></svg>Çoğalt</button>
             <button class="btn" id="sHand" type="button" title="El yazısını metne çevir ve düzelt">Yazıya dök</button>
             <button class="btn" id="sAlign" type="button" title="Seçilen parçaları tek metinde birleştir, hizala ve düzelt" hidden>Hizala ve düzelt</button>
             <button class="ibtn" id="sSmall" type="button" aria-label="Küçült" title="Küçült"></button>
             <button class="ibtn" id="sBig" type="button" aria-label="Büyüt" title="Büyüt"></button>
+            <span class="sdiv"></span>
+            <button class="btn" id="sDel" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/></svg>Sil</button>
             <button class="btn" id="sDone" type="button">Bitti</button>
           </div>
         </div>
@@ -115,6 +116,7 @@
 <script src="js/pdfio.js"></script>
 <script src="js/onedrive.js"></script>
 <script src="js/library.js"></script>
+<script src="js/favpens.js"></script>
 <script src="js/editor.js"></script>
 <script src="js/pages.js"></script>
 <script src="js/sticky.js"></script>

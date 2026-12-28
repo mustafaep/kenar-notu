@@ -903,19 +903,18 @@ function handSettingsGroups() {
     sGroup('Mod', [
       sRow('El yazısını düzelt', 'Kalemle yazdığın satırlar metne çevrilir, yazım hataları düzeltilir', segRow([['off', 'Kapalı'], ['button', 'Düğmeyle'], ['auto', 'Otomatik']], S.hand.mode, v => { S.hand.mode = v; saveSettings(); handResetAll(); if (v !== 'off' && HW_NATIVE()) { const s = HW.status || {}; if (s.tr !== 'ready' || s.en !== 'ready') try { KenarNative.inkPrepare(); } catch (e) { } } showSt(); }), true),
       rangeRow('sHWait', 'Düzelt düğmesi çıkmadan önce bekle', .5, 8, .5, S.hand.wait || 1.5, v => String(v).replace('.', ',') + ' sn', v => { S.hand.wait = v; saveSettings(); }),
-      sRow('Hangi belgede çalışsın', 'Ana belge: soldaki (ya da tek açık) belge · Yan belge: “Yan yana belge” ile açılan ikinci belge', handWhereSeg(), true),
+      sPick('Hangi belgede çalışsın', [['main', 'Ana belge', 'Soldaki ya da tek açık belge'], ['side', 'Yan belge', '“Yan yana belge” ile açılan ikinci belge'], ['both', 'İkisinde de', 'Hangisine yazarsan orada çalışır']], S.hand.where || 'both', v => { S.hand.where = v; saveSettings(); handResetAll(); }),
       sRow('Dil', null, segRow([['auto', 'Otomatik'], ['tr', 'Türkçe'], ['en', 'İngilizce']], S.hand.lang, v => { S.hand.lang = v; saveSettings(); }), true),
-      HW_NATIVE() ? sRow('Cihazda okuma', 'Kelime kelime: her kelime ayrı okunur, önceki kelimeler bağlam olarak verilir; sonra birleştirilir (tek tek düzeltmenin aynısı). Kelimeler aralarındaki boşluktan ayrılır.', segRow([['word', 'Kelime kelime'], ['chunk', '3–4 kelime'], ['line', 'Tüm satır']], S.hand.seg || 'word', v => { S.hand.seg = v; saveSettings(); }, 'Cihazda okuma'), true) : null
+      HW_NATIVE() ? sPick('Cihazda okuma', [['word', 'Kelime kelime', 'Her kelime ayrı okunur, önceki kelimeler bağlam olur, sonra birleştirilir'], ['chunk', '3–4 kelime', 'Kısa öbekler birlikte okunur'], ['line', 'Tüm satır', 'Bütün satır tek seferde okunur']], S.hand.seg || 'word', v => { S.hand.seg = v; saveSettings(); }) : null
     ], st),
     sGroup('Düzeltilen metin', [
       sRow('Yazı tipi', S.hand.style ? 'Seçili kalem stili kullanılıyor: ' + S.hand.style.name : null, segRow(FONT_OPTS, S.hand.font, v => { S.hand.font = v; saveSettings(); }), true),
       rangeRow('sHScale', 'Metin boyutu', 50, 200, 5, S.hand.scale, v => '%' + Math.round(v), v => { S.hand.scale = v; saveSettings(); }),
-      toggleRow('sHCont', 'Metnin devamına ekle', S.hand.cont !== false, v => { S.hand.cont = v; saveSettings(); showSt(); }, 'Düzeltilmiş bir metnin yanına ya da altına yazdığın devam, ayrı kutu olmadan o metnin arkasına eklenir'),
-      toggleRow('sScratch', 'Silmek için karala', S.feel.scratch !== false, v => { S.feel.scratch = v; saveSettings(); }, 'Yazının üzerini zikzakla karalayınca silinir')
+      toggleRow('sHCont', 'Metnin devamına ekle', S.hand.cont !== false, v => { S.hand.cont = v; saveSettings(); showSt(); }, 'Düzeltilmiş bir metnin yanına ya da altına yazdığın devam, ayrı kutu olmadan o metnin arkasına eklenir')
     ]),
     sGroup('Gelişmiş okuma', [
       sRow('Ne zaman', 'Cihazdaki model kısa yazılarda iyi, uzun cümlelerde zayıf. Gelişmiş model el yazısının görüntüsünü baştan okur.', whenSeg, true),
-      HW_NATIVE() ? sRow('Okuyan model', 'Tablette: internetsiz, yazın tabletten çıkmaz · Bulut: görüntü Gemini’ye ya da Claude’a gider, internet ve ücret gerekir', segRow([['local', 'Tablette · Gemma 4'], ['cloud', 'Bulut']], S.hand.engine === 'cloud' ? 'cloud' : 'local', v => { S.hand.engine = v; saveSettings(); showEng(); showAi(); }), true) : null,
+      HW_NATIVE() ? sPick('Okuyan model', [['local', 'Tablette · Gemma 4', 'İnternetsiz çalışır, yazın tabletten çıkmaz'], ['cloud', 'Bulut', 'Görüntü Gemini’ye ya da Claude’a gider; internet ve ücret gerekir']], S.hand.engine === 'cloud' ? 'cloud' : 'local', v => { S.hand.engine = v; saveSettings(); showEng(); showAi(); }) : null,
       localRow, cloudRow,
       HW_NATIVE() ? h('div', { class: 'srow' }, h('div', { class: 'stext' }, h('b', null, 'Karşılaştır'), h('small', null, 'Bir cümle yaz: cihazdaki tanıma (tüm satır, kelime kelime) ile tabletteki Gemma aynı yazıyı okusun, sonuçlar süreleriyle alt alta görünsün')),
         h('button', { class: 'btn small', type: 'button', onclick: () => handCompare() }, icon(IC.pen), 'Dene')) : null

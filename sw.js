@@ -1,5 +1,5 @@
 /* Kenar Notu · çevrimdışı çalışma için hizmet çalışanı */
-const VERSION = 'kenar-notu-v3.5.0';
+const VERSION = 'kenar-notu-v3.6.0';
 const CORE = [
   './',
   'index.html',
@@ -19,7 +19,7 @@ const CORE = [
   'js/pdfworker.js',
   'js/onedrive.js',
   'js/library.js',
-  'js/editor.js',
+  'js/favpens.js', 'js/editor.js',
   'js/pages.js',
   'js/sticky.js',
   'js/capture.js',

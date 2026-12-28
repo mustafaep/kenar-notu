@@ -247,3 +247,108 @@ function shapeOutline(sh, step = 2.5) {
 /* şekle uymayan çizgi (kavis, dalga): güçlü düzgünleştirilmiş eğri */
 function smoothCurve(raw, z, size) { const k = new InkSmoother({ z, st: .95, size }); for (const q of raw) k.add(q.x, q.y, size); const o = k.finish(), r = []; for (let i = 0; i < o.length; i += 3) r.push({ x: o[i], y: o[i + 1] }); return r; }
 window.recognizeShape = recognizeShape; window.shapeOutline = shapeOutline; window.InkSmoother = InkSmoother;
+
+/* =========================================================
+   Karalayarak silme (3.6)
+   El yazısı da ileri geri gider ("m", "w", "ıll", bitişik yazı); o yüzden yalnız biçime bakmak yetmez. Karalama sayılması için:
+     1) en az 5 uzun, düze yakın ve aynı doğrultuda geçiş olmalı, yolun çoğu bu geçişlerden oluşmalı,
+     2) geçişlerin çoğu var olan yazının İÇİNDEN geçmeli (uçları değmek yetmez: kutu içini taramak kutuyu silmez),
+     3) altındaki yazı karalamanın altında kalmalı; aynı harfin üstünden yeniden gitmek karalama değildir.
+   Ham noktalarla çalışır, sayfadan bağımsızdır. Dönen: null ya da { s: silinecek çizgiler, t: silinecek metin kutuları }.
+   ========================================================= */
+function scribblePasses(raw, z) {
+  const px = 1 / z, P = []; let L = 0;
+  for (const q of raw) { const l = P[P.length - 1]; if (l) { const d = Math.hypot(q.x - l.x, q.y - l.y); if (d < 1.2 * px) continue; L += d; } P.push({ x: q.x, y: q.y, l: L }); }
+  const n = P.length; if (n < 10 || L < 70 * px) return null;
+  let best = null;
+  for (let k = 0; k < 12; k++) {
+    const c = Math.cos(k * Math.PI / 12), s = Math.sin(k * Math.PI / 12), u = P.map(q => q.x * c + q.y * s);
+    let lo = Infinity, hi = -Infinity; for (const v of u) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    const h = Math.max(5 * px, (hi - lo) * .16), turn = [0]; let dir = 0, e = 0;
+    for (let i = 1; i < n; i++) {
+      const d = u[i] - u[e];
+      if (!dir) { if (Math.abs(d) > h) { dir = d > 0 ? 1 : -1; e = i; } }
+      else if (d * dir > 0) e = i; else if (-d * dir > h) { turn.push(e); dir = -dir; e = i; }
+    }
+    turn.push(n - 1);
+    const all = []; for (let i = 1; i < turn.length; i++) { const a = turn[i - 1], b = turn[i]; if (b > a) all.push({ a, b, du: Math.abs(u[b] - u[a]), ch: Math.hypot(P[b].x - P[a].x, P[b].y - P[a].y), pl: P[b].l - P[a].l }); }
+    if (all.length < 5) continue;
+    const ref = all.map(q => q.du).sort((a, b) => a - b)[Math.floor(all.length * .75)]; if (ref < 11 * px) continue;
+    const ps = all.filter(q => q.du >= ref * .5 && q.ch >= q.pl * .74 && q.du >= q.ch * .68); if (ps.length < 5) continue;
+    const frac = ps.reduce((a, q) => a + q.pl, 0) / L; if (frac < .74) continue;
+    let v0 = Infinity, v1 = -Infinity; for (const q of P) { const v = q.y * c - q.x * s; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+    if ((v1 - v0) / (ps.length - 1) > ref * .62) continue;
+    const score = ps.reduce((a, q) => a + q.du, 0) / L; if (!best || score > best.score) best = { score, ps, P, u, c, s, ref };
+  }
+  return best;
+}
+function scribbleHull(pts) {
+  const P = pts.slice().sort((a, b) => a.x - b.x || a.y - b.y); if (P.length < 3) return P;
+  const cr = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x), lo = [], up = [];
+  for (const q of P) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (let i = P.length - 1; i >= 0; i--) { const q = P[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  up.pop(); lo.pop(); return lo.concat(up);
+}
+function inPoly(x, y, poly) { let ins = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a.y > y) !== (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) ins = !ins; } return ins; }
+function scribbleTargets(raw, z, strokes, texts, hlToo) {
+  const G = scribblePasses(raw, z); if (!G) return null;
+  const px = 1 / z, { P, ps, u, c, s } = G, N = ps.length, hull0 = scribbleHull(P); if (hull0.length < 3) return null;
+  // karalamanın kapladığı alan: çizgi kalınlığı kadar pay
+  const hx = hull0.reduce((a, q) => a + q.x, 0) / hull0.length, hy = hull0.reduce((a, q) => a + q.y, 0) / hull0.length, grow = 2.5 * px;
+  const wide = r => hull0.map(q => { const dx = q.x - hx, dy = q.y - hy, d = Math.hypot(dx, dy) || 1; return { x: q.x + dx / d * r, y: q.y + dy / d * r }; }), poly = wide(grow), rim = wide(6 * px);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of poly) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); }
+  // bir çizginin içinden kaç ayrı geçiş geçiyor (geçişin uçları sayılmaz) ve ne kadarı alanın içinde
+  const look = o => {
+    const q = o.p, m = q.length / 3, hit = new Set(); let ins = 0;
+    for (let i = 0; i < m; i++) if (inPoly(q[3 * i], q[3 * i + 1], poly)) ins++;
+    if (!ins) return null;
+    ps.forEach((g, gi) => {
+      const ua = u[g.a], ub = u[g.b], w = ub - ua;
+      for (let i = g.a; i < g.b && !hit.has(gi); i++) {
+        const f = (u[i] - ua) / w; if (f < .1 || f > .9) continue;
+        const a = P[i], b = P[i + 1], tol = 2.2 * px, ax0 = Math.min(a.x, b.x) - tol, ax1 = Math.max(a.x, b.x) + tol, ay0 = Math.min(a.y, b.y) - tol, ay1 = Math.max(a.y, b.y) + tol;
+        for (let j = 1; j < m; j++) {
+          const cx = q[3 * j - 3], cy = q[3 * j - 2], dx = q[3 * j], dy = q[3 * j + 1];
+          if (Math.max(cx, dx) < ax0 || Math.min(cx, dx) > ax1 || Math.max(cy, dy) < ay0 || Math.min(cy, dy) > ay1) continue;
+          if (segDist(a.x, a.y, cx, cy, dx, dy) < tol) { hit.add(gi); break; }
+          const rx = b.x - a.x, ry = b.y - a.y, sx = dx - cx, sy = dy - cy, k = rx * sy - ry * sx; if (Math.abs(k) < 1e-9) continue;
+          const t = ((cx - a.x) * sy - (cy - a.y) * sx) / k, v = ((cx - a.x) * ry - (cy - a.y) * rx) / k; if (t >= 0 && t <= 1 && v >= 0 && v <= 1) { hit.add(gi); break; }
+        }
+      }
+    });
+    return { o, hit, ins: ins / m };
+  };
+  const near = strokes.filter(o => { const b = strokeBB(o); return b.x1 >= x0 && b.x0 <= x1 && b.y1 >= y0 && b.y0 <= y1; });
+  const ink = near.filter(o => o.t !== 'hl').map(look).filter(Boolean), hl = near.filter(o => o.t === 'hl').map(look).filter(Boolean);
+  // metin kutuları: geçişlerin orta bölümü yazının üstünden geçmeli
+  const tx = [];
+  for (const t of texts || []) {
+    const tw = t.w || 20, th = t.h || 20; if (t.x > x1 || t.x + tw < x0 || t.y > y1 || t.y + th < y0) continue;
+    const hit = new Set(); ps.forEach((g, gi) => { let k = 0, all = 0; for (let i = g.a; i <= g.b; i++) { const f = (u[i] - u[g.a]) / (u[g.b] - u[g.a]); if (f < .15 || f > .85) continue; all++; if (P[i].x > t.x && P[i].x < t.x + tw && P[i].y > t.y && P[i].y < t.y + th) k++; } if (all ? k / all >= .4 : inPoly((P[g.a].x + P[g.b].x) / 2, (P[g.a].y + P[g.b].y) / 2, [{ x: t.x, y: t.y }, { x: t.x + tw, y: t.y }, { x: t.x + tw, y: t.y + th }, { x: t.x, y: t.y + th }])) hit.add(gi); });
+    let k = 0; for (let i = 0; i < 12; i++) for (let j = 0; j < 5; j++) if (inPoly(t.x + tw * (i + .5) / 12, t.y + th * (j + .5) / 5, poly)) k++;
+    tx.push({ o: t, hit, ins: k / 60 });
+  }
+  const need = Math.max(4, Math.ceil(N * .5)), through = new Set();
+  for (const k of ink) for (const g of k.hit) through.add(g); for (const k of tx) for (const g of k.hit) through.add(g);
+  let ok = through.size >= need && (ink.some(k => k.hit.size >= 3 && k.ins >= .6) || ink.filter(k => k.hit.size >= 1 && k.ins >= .6).length >= 2 || tx.some(k => k.hit.size >= 4 && k.ins >= .4));
+  // geçişlere paralel duran çizgi (tire, alt çizgi): içinden az geçilir ama tamamı karalamanın altındadır
+  const along = o => { const q = o.p; let a = Infinity, b = -Infinity; for (let i = 0; i < q.length; i += 3) { const v = q[i] * c + q[i + 1] * s; if (v < a) a = v; if (v > b) b = v; } return b - a; };
+  if (!ok && N >= 6) ok = ink.some(k => k.ins >= .85 && k.hit.size >= 2 && along(k.o) >= G.ref * .4);
+  if (ok && !tx.length) {
+    // aynı harfin üstünden yeniden gitmek: karalamanın çoğu eski çizginin tam üstündeyse silme
+    const segs = ink.filter(k => k.hit.size); let on = 0, tot = 0; const step = Math.max(1, Math.floor(P.length / 80));
+    for (let i = 0; i < P.length; i += step) { tot++; const q = P[i]; if (segs.some(k => { const p = k.o.p, tol = Math.max(1.6 * px, p[2] * .6); for (let j = 3; j < p.length; j += 3) if (segDist(q.x, q.y, p[j - 3], p[j - 2], p[j], p[j + 1]) < tol) return true; return false; })) on++; }
+    if (on / tot > .55) ok = false;
+  }
+  // yalnız fosforlu varsa: harf boyundaki yazı değil, şeridi boydan boya geçen belirgin bir karalama gerekir
+  const hlHit = k => { const w = k.o.p[2] || 10; return ps.filter((g, gi) => k.hit.has(gi) && g.ch >= w * 1.25).length; };
+  if (!ok) { if (!hlToo || N < 6 || !hl.some(k => hlHit(k) >= 5 && k.ins >= .4)) return null; }
+  const S1 = new Set(), T1 = new Set();
+  for (const k of ink) if (k.ins >= .45 || (k.hit.size >= 2 && k.ins >= .25)) S1.add(k.o);
+  // kelimenin kenarda kalan noktası, çengeli: küçük ve hemen dibindeyse o da gider
+  for (const o of near) if (o.t !== 'hl' && !S1.has(o)) { const b = strokeBB(o), q = o.p, m = q.length / 3; if (Math.max(b.x1 - b.x0, b.y1 - b.y0) > G.ref * .6) continue; let k = 0; for (let i = 0; i < m; i++) if (inPoly(q[3 * i], q[3 * i + 1], rim)) k++; if (k / m >= .6) S1.add(o); }
+  for (const k of tx) if (k.hit.size >= 3 && k.ins >= .4) T1.add(k.o);
+  if (hlToo) for (const k of hl) if (k.ins >= .5) S1.add(k.o);
+  return S1.size || T1.size ? { s: S1, t: T1 } : null;
+}
+window.scribbleTargets = scribbleTargets;

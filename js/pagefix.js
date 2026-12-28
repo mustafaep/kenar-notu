@@ -264,10 +264,9 @@ function pageFixSettingsGroups() {
   const sample = s => h('span', { class: 'plsw', style: { color: s.color, fontFamily: FONTS[s.font] || FONTS.sans, fontWeight: String(s.wt) } }, (s.prefix ? s.prefix + ' ' : '') + 'Aa');
   return [
     sGroup('Düzen', [
-      sRow('Not türü', 'Yapay zekâ yazıların görevini bu türe göre seçer; yazılar bu türün kalem stili takımıyla yazılır. Otomatik: sayfaya bakıp kendisi anlar.',
+      sRow('Not türü', 'Yazılar bu türün kalem stilleriyle düzenlenir. Otomatik: türü sayfaya bakıp kendisi anlar.',
         segRow(PL_KINDS, P.kind || 'auto', v => { P.kind = v; saveSettings(); }, 'Not türü'), true),
-      sRow('Düzenlenen yazı nereye', 'Yazının yerine: el yazısı silinir, temiz yazı aynı sayfadan başlar (art arda seçilen sayfalar birlikte akar; PDF sayfalarında ardından gelen yeni sayfaya yazılır). Yeni sayfalara: seçilen sayfalar olduğu gibi kalır.',
-        segRow([['replace', 'Yazının yerine'], ['new', 'Yeni sayfalara'], ...(B.sheet ? [['none', 'Yalnız çalışma kağıdı']] : [])], pfDest(), v => { P.dest = v; saveSettings(); }, 'Düzenlenen yazı nereye'), true),
+      sPick('Düzenlenen yazı nereye', [['replace', 'Yazının yerine', 'El yazısı silinir, temiz yazı aynı sayfadan başlar; art arda seçilen sayfalar birlikte akar. PDF sayfalarında ardından gelen yeni sayfaya yazılır.'], ['new', 'Yeni sayfalara', 'Seçilen sayfalar olduğu gibi kalır, temiz yazı yeni sayfalara yazılır.'], ...(B.sheet ? [['none', 'Yalnız çalışma kağıdı', 'Yazıya dokunulmaz, yalnız çalışma kağıdı eklenir.']] : [])], pfDest(), v => { P.dest = v; saveSettings(); }),
       toggleRow('pfFixes', 'Düzeltmeleri sonuna yaz', P.fixes !== false, v => { P.fixes = v; saveSettings(); }, 'Kırmızı kalemle: ✗ yazdığın · ✓ doğrusu · kısa açıklama'),
       toggleRow('pfReview', 'Uygulamadan önce önizle', P.review !== false, v => { P.review = v; saveSettings(); }, 'Kapalıysa doğrudan uygulanır (Geri al ile dönülür)')
     ]),

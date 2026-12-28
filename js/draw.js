@@ -7,7 +7,7 @@
    Fonksiyon grafiği yerelde hesaplanır (yapay zekâ gerekmez).
    Alanı çevrele → "Temize çiz": kaba el çizimi okunur, düzgün hâli yerine çizilir.
    ========================================================= */
-IC.draw = IC.draw || '<rect x="3" y="4" width="7" height="5" rx="1.2"/><rect x="14" y="15" width="7" height="5" rx="1.2"/><path d="M6.5 9v4.5a2 2 0 002 2H14"/><path d="M12 13.5l2 2-2 2"/>';
+IC.draw = IC.draw || '<path d="M4.5 4v13.5a2 2 0 002 2H20"/><path d="M8 14.5c2.2 0 2.6-6 5-6s2.4 3.6 6.5-3"/><circle cx="8" cy="14.5" r="1.1" fill="currentColor"/>';
 const DRAW_TYPES = [['auto', 'Otomatik'], ['akis', 'Akış şeması'], ['dongu', 'Döngü'], ['zaman', 'Zaman çizelgesi'], ['venn', 'Venn'], ['tablo', 'Tablo'], ['agac', 'Ağaç / hiyerarşi'], ['harita', 'Zihin haritası'], ['grafik', 'Fonksiyon grafiği'], ['cubuk', 'Çubuk grafik'], ['cizim', 'Serbest çizim']];
 const DRAW_SYSTEM = `Sen bir not uygulaması için ÇİZİM TARİFİ üreten yardımcısın. Resim üretmezsin; uygulama senin verdiğin JSON tarifini kendisi çizer.
 YALNIZCA tek bir JSON nesnesi döndür (açıklama, kod bloğu işareti yok). Yazılar kısa olsun (bir kutuda en fazla 6 kelime), kullanıcının dilinde (çoğunlukla Türkçe) ve doğru bilgiyle.
@@ -421,7 +421,8 @@ function drawSheet(opts = {}) {
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); go(); } e.stopPropagation(); });
   const typeSel = h('div', { class: 'drtypes', role: 'radiogroup', 'aria-label': 'Tür' });
   const drawTypes = () => { typeSel.innerHTML = ''; for (const [k, l] of DRAW_TYPES) typeSel.append(h('button', { type: 'button', class: 'prechip' + (st.type === k ? ' on' : ''), role: 'radio', 'aria-checked': String(st.type === k), onclick: () => { st.type = k; S.prefs.drawType = k; saveSettings(); drawTypes(); } }, l)); };
-  const repaint = () => { paintDrawing(cv, st.Dw, style()); addB.disabled = !st.Dw; };
+  const ph = h('div', { class: 'drph', 'aria-hidden': 'true' }, icon(IC.draw), h('span', null, 'Çizim burada görünecek'));
+  const repaint = () => { paintDrawing(cv, st.Dw, style()); addB.disabled = !st.Dw; ph.hidden = !!st.Dw; };
   const goB = h('button', { class: 'btn primary', type: 'button', onclick: () => go() }, icon(IC.spark), 'Çiz');
   const addB = h('button', { class: 'btn primary', type: 'button', disabled: true, onclick: () => { if (!st.Dw) return; close(); clearSel(); insertDrawing(pv, st.Dw, style(), opts.box, opts.poly); } }, icon(IC.plus), opts.box ? 'Yerine koy' : 'Sayfaya ekle');
   async function go() {
@@ -454,13 +455,13 @@ function drawSheet(opts = {}) {
   const box = h('div', { class: 'modal wide nbbox drbox', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Çizim' },
     h('div', { class: 'nbhead' }, h('h3', null, opts.image ? 'Temize çiz' : 'Çizim'), h('span', { class: 'grow' }), h('button', { class: 'ibtn', type: 'button', 'aria-label': 'Kapat', onclick: close }, icon(IC.close))),
     h('div', { class: 'nbmain' },
-      h('div', { class: 'nbpv drpv' }, cv, look),
+      h('div', { class: 'nbpv drpv' }, h('div', { class: 'drcv' }, cv, ph), look),
       h('div', { class: 'nbbody' },
         opts.image ? h('p', { class: 'notice' }, 'Seçtiğin alandaki kaba çizim yapay zekâya gönderilir; aynı şemanın düzgün hâli çizilir ve istersen yerine konur (Geri al ile dönülür). İstersen aşağıya bir not yaz (ör. "akış şeması, soldan sağa").') : null,
         h('label', { class: 'field', for: 'drText' }, opts.image ? 'Not (isteğe bağlı)' : 'Ne çizilsin?', ta),
         opts.image ? null : h('div', { class: 'lbl' }, 'Tür'), opts.image ? null : typeSel,
         opts.image ? null : toggleRow('drPage', 'Bu sayfanın içeriğinden yararlan', false, v => { st.usePage = v; }, 'Sayfanın görüntüsü de gönderilir (ör. "bu konuyu zihin haritası yap")'),
-        h('p', { class: 'notice drnote' }, 'Ücretsiz Gemini resim üretmez; çizimi tarif eder, uygulama kalem çizgisi ve yazı olarak çizer. Eklenince seçili gelir: taşı, büyüt-küçült, rengini ya da yazı stilini değiştir, istediğini sil.'),
+        h('p', { class: 'notice drnote' }, 'Çizim sayfaya kalem çizgisi ve yazı olarak eklenir; sonra taşıyabilir, rengini değiştirebilir, parçalarını silebilirsin.'),
         status)),
     h('div', { class: 'nbfoot' }, h('span', { class: 'grow' }), h('button', { class: 'btn', type: 'button', onclick: close }, 'Vazgeç'), goB, addB));
   back.append(box); back.addEventListener('pointerdown', e => { if (e.target === back) close(); });
