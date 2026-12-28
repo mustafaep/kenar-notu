@@ -195,19 +195,25 @@ function redrawInk() {
   const v = ed.view; ed.inkBase = { z: v.z, tx: v.tx, ty: v.ty };
   if (ed.slid) { ed.slid = false; hlc.style.transform = inkc.style.transform = ''; }
   for (const c of [hlx, inkx]) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, hlc.width, hlc.height); }
-  let anyHl = false;
+  let anyHl = false; const lift = ed.sel && ed.sel.drag ? ed.sel : null;
   for (const pv of ed.pvs) {
     const sy = v.ty + pv.y * v.z; if (sy > ed.H || sy + pv.meta.h * v.z < 0) continue;
     const A = ed.note.ann[pv.meta.id]; if (!A || !A.s.length) continue;
     const vx0 = -v.tx / v.z - pv.x, vy0 = -v.ty / v.z - pv.y, vx1 = vx0 + ed.W / v.z, vy1 = vy0 + ed.H / v.z;
     for (const c of [hlx, inkx]) { c.save(); pageTransform(c, pv); clipPage(c, pv); }
     for (const s of A.s) {
+      if (lift && lift.ids.has(s)) continue;
       if (s.t === 'hl') anyHl = true;
       const ctx = s.t === 'hl' ? hlx : inkx; const m = ed.sel && ed.sel.ids.has(s) ? ed.sel.m : null;
       if (m) { ctx.save(); ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]); paintStroke(ctx, s); ctx.restore(); continue; }
       const b = strokeBB(s); if (b.x1 < vx0 || b.x0 > vx1 || b.y1 < vy0 || b.y0 > vy1) continue;
       paintStroke(ctx, s);
     }
+    hlx.restore(); inkx.restore();
+  }
+  if (lift) {   // sürüklenen yazı bütün sayfaların üstünde ve sayfa kenarında kesilmeden görünür
+    for (const c of [hlx, inkx]) { c.save(); pageTransform(c, lift.pv); c.transform(...lift.m); }
+    for (const s of lift.ids) { if (s.t === 'hl') anyHl = true; paintStroke(s.t === 'hl' ? hlx : inkx, s); }
     hlx.restore(); inkx.restore();
   }
   hlc.style.visibility = anyHl ? '' : 'hidden';   // boşken tam ekran karıştırma (multiply) maliyeti olmasın
@@ -357,6 +363,7 @@ async function openNote(id) {
   requestAnimationFrame(() => {
     const r = stage.getBoundingClientRect(); ed.W = r.width; ed.H = r.height; ed.rect = r; sizeCanvases(); ed.fitZ = computeFit();
     if (!restorePos()) setView(ed.fitZ, homeTx(ed.fitZ), MARGIN);
+    setTimeout(() => { if (ed.note === note && !ed.live) offerStray(); }, 2600);
     refreshPanel();
   });
   // OneDrive dosyası başka cihazda değiştiyse (ör. telefonda not eklendiyse) hemen birleştir
@@ -750,7 +757,7 @@ function penUser() { return S.prefs.penSeen && !fingerDraws(); }
 /* avuçla başlayan kaydırmayı/yakınlaştırmayı geri al ve o temasları yok say */
 function palmCancel(why) {
   const v0 = ed.tv0; let undoView = false;
-  if (ed.fingerTool) { const ft = ed.fingerTool, s = ft.st; if (s.g === 'draw' && s.live) { clearTimeout(s.live.holdT); if (ed.live === s.live) { ed.live = null; renderLive(); } } ed.fingerTool = null; }
+  if (ed.fingerTool) { const ft = ed.fingerTool, s = ft.st; if (s.g === 'draw' && s.live) { clearTimeout(s.live.holdT); if (ed.live === s.live) { ed.live = null; renderLive(); } } ed.fingerTool = null; if (s.g.startsWith('sel')) endSel(); }
   if (ed.touches.size) {
     const started = Math.min(...[...ed.touches.values()].map(t => t.t0 || 0)), moved = Math.max(...[...ed.touches.values()].map(t => Math.hypot(t.x - t.sx, t.y - t.sy)));
     undoView = why === 'pen-down' || why === 'android' || why === 'big' ? now() - started < 3500 : now() - started < 1500 || moved < 60;
@@ -904,7 +911,7 @@ function touchDown(e) {
     const ft = ed.fingerTool;
     if (now() - ft.t < 300 && ft.st.g === 'draw') { if (ft.st.live) clearTimeout(ft.st.live.holdT); ed.live = null; renderLive(); ed.fingerTool = null; }
     else if (['draw', 'erase', 'lasso'].includes(ft.st.g)) { ed.touches.delete(e.pointerId); return; }
-    else ed.fingerTool = null;
+    else { ed.fingerTool = null; if (ft.st.g.startsWith('sel')) endSel(); }   // taşırken ikinci parmak: bulunduğu yere bırak
   }
   startPinch();
 }
@@ -1283,10 +1290,50 @@ function startSelHandle(e, kind) {
   st.anchor = xf(sel.m, bb.x0, bb.y0); st.center = xf(sel.m, (bb.x0 + bb.x1) / 2, (bb.y0 + bb.y1) / 2);
   ed.ptrs.set(e.pointerId, st); $('#selbar').hidden = true;
 }
+/* Seçimin üstünde durduğu sayfa: ortası hangi sayfadaysa o; boşluktaysa en çok örten, o da yoksa en yakın sayfa */
+function selTarget(sel) {
+  const m = sel.m, bb = sel.bb, q = [[bb.x0, bb.y0], [bb.x1, bb.y0], [bb.x0, bb.y1], [bb.x1, bb.y1]].map(([x, y]) => xf(m, x, y));
+  const x0 = Math.min(...q.map(p => p.x)) + sel.pv.x, x1 = Math.max(...q.map(p => p.x)) + sel.pv.x, y0 = Math.min(...q.map(p => p.y)) + sel.pv.y, y1 = Math.max(...q.map(p => p.y)) + sel.pv.y;
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2; let best = sel.pv, bs = -Infinity;
+  for (const pv of ed.pvs) {
+    const X1 = pv.x + pv.meta.w, Y1 = pv.y + pv.meta.h;
+    if (cx >= pv.x && cx <= X1 && cy >= pv.y && cy <= Y1) return pv;
+    const ov = Math.max(0, Math.min(x1, X1) - Math.max(x0, pv.x)) * Math.max(0, Math.min(y1, Y1) - Math.max(y0, pv.y));
+    const sc = ov > 0 ? ov : -Math.hypot(Math.max(pv.x - cx, 0, cx - X1), Math.max(pv.y - cy, 0, cy - Y1)); if (sc > bs) { bs = sc; best = pv; }
+  }
+  return best;
+}
+function markDrop(pv) { for (const p of ed.pvs) p.el.classList.toggle('drop', p === pv); }
+function liftSel(on) { const sel = ed.sel; for (const p of ed.pvs) p.el.classList.toggle('lift', !!on && !!sel && p === sel.pv); if (!on) markDrop(null); }
+/* Ekranın kenarına yaklaşınca sayfalar kayar; böylece görünmeyen sayfalara da taşınır */
+function selAutoPan(st) {
+  if (st.ap) return; let last = now();
+  const step = () => {
+    st.ap = 0; const sel = ed.sel; if (!sel || !sel.drag || !(ed.fingerTool && ed.fingerTool.st === st || [...ed.ptrs.values()].includes(st))) return;
+    const t = now(), dt = Math.min(48, t - last) / 1000; last = t; const r = ed.rect, zone = Math.min(84, ed.H * .16), v = ed.view;
+    const pull = (c, a, b, c0) => { const lo = a + zone - c, hi = c - (b - zone); const k = lo > 0 && c0 - c > 14 ? lo : hi > 0 && c - c0 > 14 ? -hi : 0; return Math.sign(k) * Math.pow(Math.min(1, Math.abs(k) / zone), 1.4); };
+    const ky = pull(st.cy, r.top, r.top + ed.H, st.cy0), kx = fitsAt(v.z) ? 0 : pull(st.cx, r.left, r.left + ed.W, st.cx0);
+    if (!ky && !kx) return;
+    const ty = v.ty, tx = v.tx; setView(v.z, tx + kx * 900 * dt, ty + ky * 1500 * dt); dragSel(st);
+    if (Math.abs(v.ty - ty) + Math.abs(v.tx - tx) > .01) st.ap = requestAnimationFrame(step);
+  };
+  st.ap = requestAnimationFrame(step);
+}
+function dragSel(st) {
+  const sel = ed.sel, P = local(sel.pv, toWorld(st.cx, st.cy));
+  sel.m = mul([1, 0, 0, 1, P.x - st.P0.x, P.y - st.P0.y], st.m0);
+  const t = selTarget(sel); markDrop(t === sel.pv ? null : t);
+  updateSelStyle(); moveSelItems(); requestFrame(true);
+}
 function moveSel(e, st) {
-  const sel = ed.sel; if (!sel) return; const P = local(sel.pv, toWorld(e.clientX, e.clientY));
-  if (st.g === 'selmove') sel.m = mul([1, 0, 0, 1, P.x - st.P0.x, P.y - st.P0.y], st.m0);
-  else if (st.g === 'selscale') {
+  const sel = ed.sel; if (!sel) return;
+  if (st.g === 'selmove') {
+    if (st.cx0 == null) { st.cx0 = e.clientX; st.cy0 = e.clientY; }
+    st.cx = e.clientX; st.cy = e.clientY; if (!sel.drag) { sel.drag = true; liftSel(true); }
+    dragSel(st); selAutoPan(st); return;
+  }
+  const P = local(sel.pv, toWorld(e.clientX, e.clientY));
+  if (st.g === 'selscale') {
     const a = st.anchor; const d0 = Math.hypot(st.P0.x - a.x, st.P0.y - a.y), d1 = Math.hypot(P.x - a.x, P.y - a.y); let k = d0 > 1 ? d1 / d0 : 1;
     const k0 = Math.sqrt(Math.abs(st.m0[0] * st.m0[3] - st.m0[1] * st.m0[2])); k = Math.max(k, 6 / Math.max(1, (sel.bb.x1 - sel.bb.x0) * k0));
     sel.m = mul([k, 0, 0, k, a.x - k * a.x, a.y - k * a.y], st.m0);
@@ -1304,15 +1351,50 @@ function moveSelItems() {
 }
 function endSel() { commitSel(); if (ed.sel) { $('#selbar').hidden = false; placeSelbar(); } }
 function commitSel() {
-  const sel = ed.sel; if (!sel) return; const m = sel.m; if (m.every((v, i) => Math.abs(v - [1, 0, 0, 1, 0, 0][i]) < 1e-6)) return;
-  const pid = sel.pv.meta.id, A = ann(pid), b = snap(pid), k = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
+  const sel = ed.sel; if (!sel) return; const drag = sel.drag; sel.drag = false; if (drag) { liftSel(false); requestFrame(true); }
+  if (!sel.stray && sel.m.every((v, i) => Math.abs(v - [1, 0, 0, 1, 0, 0][i]) < 1e-6)) return;
+  sel.stray = false; const src = sel.pv, dst = drag ? selTarget(sel) : src; let m = sel.m;
+  if (dst !== src) m = mul([1, 0, 0, 1, src.x - dst.x, src.y - dst.y], m);
+  if (drag && (sel.ids.size || sel.tids.size)) {   // yazı sayfanın dışında kalıp görünmez olmasın
+    const bb = sel.bb, q = [[bb.x0 + 4, bb.y0 + 4], [bb.x1 - 4, bb.y0 + 4], [bb.x0 + 4, bb.y1 - 4], [bb.x1 - 4, bb.y1 - 4]].map(([x, y]) => xf(m, x, y));
+    const fit = (a, b, L) => b - a > L ? (a > 0 ? -a : b < L ? L - b : 0) : a < 0 ? -a : b > L ? L - b : 0;
+    m = mul([1, 0, 0, 1, fit(Math.min(...q.map(p => p.x)), Math.max(...q.map(p => p.x)), dst.meta.w), fit(Math.min(...q.map(p => p.y)), Math.max(...q.map(p => p.y)), dst.meta.h)], m);
+  }
+  const A = ann(src.meta.id), b = snap(src.meta.id), D = dst === src ? null : ann(dst.meta.id), db = D && snap(dst.meta.id), k = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
   const nids = new Set(), ntids = new Set(), niids = new Set();
-  A.s = A.s.map(s => { if (!sel.ids.has(s)) return s; const ns = transformStroke(s, m); nids.add(ns); return ns; });
-  A.t = A.t.map(t => { if (!sel.tids.has(t)) return t; const q = xf(m, t.x, t.y); const nt = { ...t, x: q.x, y: q.y, size: t.size * k, w: (t.w || 20) * k, h: (t.h || 20) * k, ink: null }; if (t.mw) nt.mw = t.mw * k; ntids.add(nt); return nt; });
-  A.i = A.i.map(im => { if (!sel.iids.has(im)) return im; const c = xf(m, im.x + im.w / 2, im.y + im.h / 2); const ni = { ...im, x: c.x - im.w * k / 2, y: c.y - im.h * k / 2, w: im.w * k, h: im.h * k }; niids.add(ni); return ni; });
-  sel.ids = nids; sel.tids = ntids; sel.iids = niids; sel.m = [1, 0, 0, 1, 0, 0];
-  renderLayer(sel.pv); sel.bb = selBBox(sel); buildSelDom();
-  pushOp({ k: 'page', pid, b, a: snap(pid) }); requestFrame(true);
+  // aynı sayfada yerinde değişir; başka sayfaya geçince eskisinden çıkar, yenisinin üstüne eklenir
+  const move = (key, has, conv, out) => { const add = []; A[key] = A[key].flatMap(o => { if (!has.has(o)) return [o]; const n = conv(o); out.add(n); if (!D) return [n]; add.push(n); return []; }); if (D) D[key] = [...D[key], ...add]; };
+  move('s', sel.ids, s => transformStroke(s, m), nids);
+  move('t', sel.tids, t => { const q = xf(m, t.x, t.y); const nt = { ...t, x: q.x, y: q.y, size: t.size * k, w: (t.w || 20) * k, h: (t.h || 20) * k, ink: null }; if (t.mw) nt.mw = t.mw * k; return nt; }, ntids);
+  move('i', sel.iids, im => { const c = xf(m, im.x + im.w / 2, im.y + im.h / 2); return { ...im, x: c.x - im.w * k / 2, y: c.y - im.h * k / 2, w: im.w * k, h: im.h * k }; }, niids);
+  sel.pv = dst; sel.ids = nids; sel.tids = ntids; sel.iids = niids; sel.m = [1, 0, 0, 1, 0, 0];
+  renderLayer(src); if (D) renderLayer(dst); sel.bb = selBBox(sel); buildSelDom();
+  const op = { k: 'page', pid: src.meta.id, b, a: snap(src.meta.id) };
+  pushOp(D ? { k: 'multi', ops: [op, { k: 'page', pid: dst.meta.id, b: db, a: snap(dst.meta.id) }] } : op); requestFrame(true);
+}
+/* 3.6.0 ve öncesinde başka sayfaya sürüklenen yazı eski sayfasının dışına düşüp görünmez oluyordu. Silinmediği için
+   geri getirilebilir: defter açılınca (en çok üç kez) sorulur, dokunulmadıkça hiçbir şey değişmez. */
+function strayItems() {
+  const out = new Map();   // "kaynak|hedef" → seçim
+  for (const pv of ed.pvs) {
+    const A = ed.note.ann[pv.meta.id]; if (!A) continue; const W = pv.meta.w, H = pv.meta.h, off = (x0, y0, x1, y1) => x1 < 0 || y1 < 0 || x0 > W || y0 > H;
+    const put = (k, o, bb) => { const one = { pv, m: [1, 0, 0, 1, 0, 0], bb }, key = pv.meta.id + '|' + selTarget(one).meta.id; let g = out.get(key); if (!g) out.set(key, g = { pv, ids: new Set(), tids: new Set(), iids: new Set() }); g[k].add(o); };
+    for (const o of A.s) { const b = strokeBB(o); if (off(b.x0, b.y0, b.x1, b.y1)) put('ids', o, b); }
+    for (const t of A.t) { const b = { x0: t.x, y0: t.y, x1: t.x + (t.w || 20), y1: t.y + (t.h || 20) }; if (off(b.x0, b.y0, b.x1, b.y1)) put('tids', t, b); }
+  }
+  return [...out.values()];
+}
+function rescueStray() {
+  finishAll(); const G = strayItems(); if (!G.length) return;
+  for (const g of G) { ed.sel = { ...g, m: [1, 0, 0, 1, 0, 0], drag: true, stray: true }; ed.sel.bb = selBBox(ed.sel); commitSel(); }
+  const sel = ed.sel, z = ed.view.z; setTool('lasso'); setSel(sel.pv, sel.ids, sel.tids, sel.iids);   // seçili gelsin: taşı ya da sil
+  setView(z, ed.view.tx, ed.H / 2 - (sel.pv.y + (sel.bb.y0 + sel.bb.y1) / 2) * z);
+}
+function offerStray() {
+  const n = ed.note; if (!n || !window.toastAction) return; const c = strayItems().reduce((a, g) => a + g.ids.size + g.tids.size, 0); if (!c) return;
+  let seen = {}; try { seen = JSON.parse(localStorage.getItem('kn.stray') || '{}'); } catch (e) { } const s0 = seen[n.id] || [0, 0], k = s0[0] === c ? s0[1] : 0; if (k >= 3) return;
+  seen[n.id] = [c, k + 1]; try { localStorage.setItem('kn.stray', JSON.stringify(seen)); } catch (e) { }
+  toastAction('Sayfa dışında kalmış yazı bulundu', 'Geri getir', rescueStray);
 }
 function clearSel() { if (!ed.sel) return; commitSel(); ed.sel = null; $$('.selg', selw).forEach(n => n.remove()); $('#selbar').hidden = true; requestFrame(true); }
 function placeSelbar() {

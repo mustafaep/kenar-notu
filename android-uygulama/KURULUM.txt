@@ -1,6 +1,6 @@
 KENAR NOTU — ANDROID KURULUM NOTLARI
 =====================================
-Sürüm 3.6.0 · Paket adı: com.kenarnotu.app · Android 8.0 ve üstü (Galaxy Tab için hazırlandı)
+Sürüm 3.6.1 · Paket adı: com.kenarnotu.app · Android 8.0 ve üstü (Galaxy Tab için hazırlandı)
 
 
 A) APK'YI OLUŞTURMA (bilgisayarda, bir kez)
@@ -113,6 +113,16 @@ G) YENİ (2.2.0)
 - PDF renklerini ters çevirme: ⋯ → "PDF renklerini ters çevir" (gece okuma). İsterseniz araç çubuğuna da
   ay simgesi olarak ekleyebilirsiniz. Kaydedilen PDF'in renkleri değişmez.
 
+
+LL) YENİ (3.6.1) — seçilen yazı sayfalar arasında taşınır
+-----------------------------------------------------------------------------------------------------
+- KEMENTLE SEÇİLEN her şey (yazı, fosforlu, metin, görsel) başka sayfaya sürüklenebilir, yukarı da aşağı da.
+  · Sürüklerken bütün sayfaların üstünde görünür; bırakılacağı sayfa mavi çerçeveyle belirir.
+  · Ekranın üst ya da alt kenarına yaklaşınca sayfalar kendiliğinden kayar; uzak sayfaya tek seferde taşınır.
+  · İki sayfanın arasına ya da sayfanın dışına bırakılan yazı en yakın sayfanın içine alınır, kaybolmaz.
+  · Tek "geri al" ile eski sayfasına döner.
+- ÖNCEKİ SÜRÜMDE başka sayfaya sürüklenince kaybolan yazılar silinmemişti. O defteri açınca "Sayfa dışında kalmış yazı
+  bulundu · Geri getir" bildirimi çıkar. Basmadıkça defterde hiçbir şey değişmez.
 
 KK) YENİ (3.6.0) — karalayınca silme ve S Pen tuşu düzeldi, favori kalem tepsisi, elden geçen tasarım
 -----------------------------------------------------------------------------------------------------

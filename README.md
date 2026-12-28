@@ -62,7 +62,7 @@ aynı APK telefonda kalemsiz bir okuma ve not görünümüyle açılıyor.
   avuç iptali de okunur. Güçlü mod yavaş kayan teması yok sayar; "İki parmakla kaydır" modunda tek parmak sayfayı oynatmaz.
 - Bekletince şekle dönüştürme (çizgi, daire, üçgen, dörtgen).
 - **Karalayarak sil:** yazının üzerini zikzakla karalayınca altındaki yazı silinir.
-- Kement ile seç, taşı, büyüt/küçült, döndür, rengini değiştir. Metne ya da görsele basılı tutunca da seçilir.
+- Kement ile seç, taşı (başka sayfaya da: kenara yaklaşınca sayfalar kayar), büyüt/küçült, döndür, rengini değiştir. Metne ya da görsele basılı tutunca da seçilir.
 - **Kaydırma düğmeleri** (üst çubukta → ve ↓; istenirse dört yön): yazarken diğer elle dokununca sayfa kayar,
   basılı tutunca kaymaya devam eder. Kalemle yazarken parmakla sürüklemek avuç içi sayıldığı için düğmeler daha rahat.
 - **Kenar düğmeleri:** üst çubuk gizliyken seçilen düğmeler (kalem, silgi, geri al…) ve istenirse **favori kalemler**
